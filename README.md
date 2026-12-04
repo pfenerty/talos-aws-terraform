@@ -82,14 +82,17 @@ health gate sits between them rather than in front of both.
 ### Cilium ownership
 
 Terraform installs a *bootstrap* Cilium - enough to get nodes to Ready,
-without WireGuard encryption or Hubble - and then stops. The release carries
-`lifecycle { ignore_changes = all }`, and the Cilium `HelmRelease` in the
-Flux bootstrap repository adopts it and applies the full configuration,
+without WireGuard encryption or Hubble - as the Helm release
+`cilium-bootstrap`, and then stops. The Cilium `HelmRelease` in the Flux
+bootstrap repository installs its own release, `kube-system-cilium`, takes
+ownership of the existing objects and applies the full configuration,
 including strict-mode WireGuard over `pod_cidr` and Hubble.
+[`modules/bootstrap`](modules/bootstrap#cilium-ownership) explains why Flux
+takes the objects over rather than upgrading Terraform's release.
 
 So `cilium_bootstrap_version` only affects clusters being created. On a
 running cluster Cilium belongs to Flux, and upgrading it there is the
-supported path. Pod traffic is unencrypted for the window between the
+supported path. Keep it at the Flux repository's Cilium version. Pod traffic is unencrypted for the window between the
 bootstrap install and Flux's first reconcile.
 
 ## Machine config size
@@ -692,7 +695,7 @@ No resources.
 |------|-------------|------|---------|:--------:|
 | additional\_tags | Extra tags applied to every resource this module creates, on top of the cluster, ManagedBy and Project tags. | `map(string)` | `{}` | no |
 | availability\_zones | Availability Zones to create subnets in. Null means every zone the region currently reports, which is convenient but means the subnet layout changes if AWS adds a zone; pin it for anything long-lived. The availability\_zones output reports what was used. Pinning it is also the single cheapest change here: the load balancer places a node, and a chargeable public IPv4 address, in every subnet it spans, so an unpinned six-zone region bills four addresses a three-zone cluster would not. See "Cost" in the README. | `list(string)` | `null` | no |
-| cilium\_bootstrap\_version | Cilium chart version installed to get the cluster to Ready. Changing it affects new clusters only: on an existing cluster Cilium belongs to Flux, and the bootstrap module deliberately stops reconciling the release after creating it. | `string` | `"1.20.2"` | no |
+| cilium\_bootstrap\_version | Cilium chart version installed to get the cluster to Ready. Changing it affects new clusters only: on an existing cluster Cilium belongs to Flux, and the bootstrap module deliberately stops reconciling the release after creating it. Keep it at the Flux repository's Cilium version: Flux takes the bootstrap objects over with a server-side apply, which leaves behind settings only an older chart renders. | `string` | `"1.20.5"` | no |
 | cluster\_health\_timeout | How long to wait for the cluster to report healthy before giving up. This is a ceiling, not a delay: the check returns as soon as the cluster is ready. Terraform re-reads the health check on refresh, so this also bounds how long a plan blocks when the cluster is unreachable. | `string` | `"10m"` | no |
 | config\_output\_path | Directory to write the generated kubeconfig, talosconfig and machine config files into. Null, the default, writes nothing: the same files are available as outputs, and a module that writes into the caller's directory collides with itself when instantiated more than once. The files carry cluster credentials and are written mode 0600. | `string` | `null` | no |
 | control\_plane\_node\_architecture | CPU architecture for control plane nodes, selecting the Talos AMI. Must match control\_plane\_node\_instance\_type: a mismatch fails to boot with nothing useful in the console. Changing it on a running cluster replaces every control plane node, one etcd member at a time - see "Cost" in the README before flipping it. | `string` | `"amd64"` | no |
