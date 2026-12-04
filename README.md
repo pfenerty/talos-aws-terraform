@@ -32,7 +32,7 @@ module "talos_cluster" {
   post_install = {
     flux = {
       enabled    = true
-      git_url    = "ssh://git@github.com/you/flux-bootstrap.git"
+      git_url    = "ssh://git@github.com/you/talos-aws-gitops.git"
       git_branch = "main"
       ssh_key    = file("~/.ssh/flux")
     }
@@ -376,7 +376,7 @@ machine config needs no escaping.
 ## Flux bootstrap repository
 
 The post-install extras are written against
-[pfenerty/flux-bootstrap](https://github.com/pfenerty/flux-bootstrap) and
+[pfenerty/talos-aws-gitops](https://github.com/pfenerty/talos-aws-gitops) and
 publish what it reads - the `cilium-config` and `karpenter-config` secrets,
 the `cloud-controller-manager-aws-config`, `ebs-csi-driver-aws-config`,
 `karpenter-aws-config` and `cluster-versions` ConfigMaps, and
@@ -435,8 +435,8 @@ Flux syncs `clusters/<project_name>`, and bootstrap writes only the
 committed to that directory in the bootstrap repository *before* the apply:
 
 ```sh
-git clone ssh://git@github.com/you/flux-bootstrap.git
-cd flux-bootstrap
+git clone ssh://git@github.com/you/talos-aws-gitops.git
+cd talos-aws-gitops
 cp -r clusters/template clusters/my-cluster
 git add clusters/my-cluster && git commit -m "Add my-cluster" && git push
 ```

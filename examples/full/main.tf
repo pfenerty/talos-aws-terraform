@@ -115,6 +115,13 @@ module "talos_cluster" {
     kubelet_serving_certificates = true
   }
 
+  # Lets tuppr, in talos-aws-gitops, call the Talos upgrade API. Its chart
+  # creates a talos.dev ServiceAccount that only exists with this on, so
+  # without it that repository's infrastructure layer fails to reconcile.
+  kubernetes_talos_api_access = {
+    enabled = true
+  }
+
   post_install = {
     flux   = var.flux
     extras = var.extras
