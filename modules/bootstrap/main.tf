@@ -205,6 +205,22 @@ module "karpenter" {
   depends_on = [flux_bootstrap_git.this]
 }
 
+module "lb_controller" {
+  count  = var.extras.load_balancer_controller ? 1 : 0
+  source = "./lb-controller"
+
+  project_name = var.cluster.project_name
+  region       = var.cluster.region
+  vpc_id       = var.cluster.vpc_id
+  token_path   = local.irsa_token_path
+  oidc         = module.oidc
+  tags         = var.cluster.tags
+
+  # aws-load-balancer-controller-config goes in flux-system, which does not
+  # exist until Flux has been bootstrapped.
+  depends_on = [flux_bootstrap_git.this]
+}
+
 resource "kubernetes_secret_v1" "aws_lb_config" {
   count = var.flux.enabled ? 1 : 0
 
