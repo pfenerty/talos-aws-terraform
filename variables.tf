@@ -232,8 +232,9 @@ variable "post_install" {
       ssh_key    = string
     })
     extras = object({
-      ebs       = bool
-      karpenter = bool
+      ebs                      = bool
+      karpenter                = bool
+      load_balancer_controller = optional(bool, false)
     })
   })
   default = {
@@ -244,15 +245,16 @@ variable "post_install" {
       ssh_key    = ""
     }
     extras = {
-      ebs       = false
-      karpenter = false
+      ebs                      = false
+      karpenter                = false
+      load_balancer_controller = false
     }
   }
   sensitive   = true
   description = "What to install once the cluster is up. Flux bootstraps from the git repository described here; the extras are Terraform-managed AWS resources that the Flux bootstrap repository consumes, so they require Flux. Cilium is not listed: it is not optional, because the cluster cannot reach a healthy state without a CNI."
 
   validation {
-    condition     = !(!var.post_install.flux.enabled && (var.post_install.extras.ebs || var.post_install.extras.karpenter))
+    condition     = !(!var.post_install.flux.enabled && (var.post_install.extras.ebs || var.post_install.extras.karpenter || var.post_install.extras.load_balancer_controller))
     error_message = "Post install extras are enabled but Flux post install is not. The extras are designed for Flux; enable Flux post install if you want to use them."
   }
 }

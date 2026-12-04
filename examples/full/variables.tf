@@ -46,12 +46,14 @@ variable "flux" {
 
 variable "extras" {
   type = object({
-    ebs       = bool
-    karpenter = bool
+    ebs                      = bool
+    karpenter                = bool
+    load_balancer_controller = optional(bool, false)
   })
   default = {
-    ebs       = false
-    karpenter = false
+    ebs                      = false
+    karpenter                = false
+    load_balancer_controller = false
   }
   description = "Terraform-managed AWS resources the Flux bootstrap repository consumes. Require Flux."
 }

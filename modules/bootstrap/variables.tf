@@ -86,12 +86,14 @@ variable "flux" {
 variable "extras" {
   description = "Terraform-managed AWS resources that the Flux bootstrap repository consumes. They publish their credentials into flux-system secrets, so they require Flux."
   type = object({
-    ebs       = bool
-    karpenter = bool
+    ebs                      = bool
+    karpenter                = bool
+    load_balancer_controller = optional(bool, false)
   })
   default = {
-    ebs       = false
-    karpenter = false
+    ebs                      = false
+    karpenter                = false
+    load_balancer_controller = false
   }
 }
 

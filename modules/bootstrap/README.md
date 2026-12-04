@@ -69,6 +69,8 @@ publishes the values that repository reads:
 | `ebs-csi-driver-aws-config` ConfigMap | `kube-system` | `extras.ebs`. `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_REGION`. |
 | `karpenter-vars` secret | `flux-system` | `extras.karpenter`. The node facts again, for the `EC2NodeClass` and `NodePool` through `postBuild.substituteFrom`: identifier keys, with `node_user_data` and `capacity_types` JSON-encoded so each substitutes as one line of valid YAML. |
 | `karpenter-aws-config` ConfigMap | `kube-system` | `extras.karpenter`. The same three variables. |
+| `aws-load-balancer-controller-config` secret | `flux-system` | `extras.load_balancer_controller`. `cluster-name`, `region` and `vpc-id`, for the chart's `clusterName`, `region` and `vpcId` through `valuesFrom`. |
+| `aws-load-balancer-controller-aws-config` ConfigMap | `kube-system` | `extras.load_balancer_controller`. A shared AWS config file under the key `config`, as for the cloud controller manager: mount it and point `AWS_CONFIG_FILE` at it. The chart's `serviceAccount.name` must be `aws-load-balancer-controller`, which the role's trust policy names. |
 | `aws-loadbalancer-config` secret | `flux-system` | Flux enabled. Nothing in the bootstrap repository reads it today. |
 
 None of these carries an AWS credential. Each component assumes a role with a
@@ -108,10 +110,11 @@ Flux. Remove the patch and every Flux pod stays Pending forever.
 
 | Name | Version |
 |------|---------|
-| aws | 6.65.0 |
-| flux | 1.9.5 |
-| kubernetes | 3.2.1 |
-| talos | 0.11.0 |
+| aws | ~> 6.65 |
+| flux | ~> 1.9 |
+| http | ~> 3.5 |
+| kubernetes | ~> 3.2 |
+| talos | ~> 0.11 |
 
 ## Modules
 
@@ -121,6 +124,8 @@ Flux. Remove the patch and every Flux pod stays Pending forever.
 | cloud\_controller | ./cloud-controller | n/a |
 | ebs | ./ebs | n/a |
 | karpenter | ./karpenter | n/a |
+| kubelet\_csr\_approver | ./csr-approver | n/a |
+| lb\_controller | ./lb-controller | n/a |
 | oidc | ./oidc | n/a |
 
 ## Resources
@@ -132,6 +137,7 @@ Flux. Remove the patch and every Flux pod stays Pending forever.
 | [kubernetes_secret_v1.aws_lb_config](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/secret_v1) | resource |
 | [kubernetes_secret_v1.cilium_config](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/secret_v1) | resource |
 | [aws_caller_identity.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
+| [http_http.api_ready](https://registry.terraform.io/providers/hashicorp/http/latest/docs/data-sources/http) | data source |
 | [talos_cluster_health.this](https://registry.terraform.io/providers/siderolabs/talos/latest/docs/data-sources/cluster_health) | data source |
 
 ## Inputs
@@ -139,12 +145,14 @@ Flux. Remove the patch and every Flux pod stays Pending forever.
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
 | cilium\_bootstrap\_version | Cilium chart version installed to get the cluster to Ready. Changing it affects new clusters only: on an existing cluster Cilium belongs to Flux, and this module deliberately stops reconciling the release after creating it. | `string` | `"1.20.2"` | no |
-| cluster | Everything this module needs to know about the cluster it is bootstrapping. Pass the cluster module's bootstrap\_inputs output straight through. | <pre>object({<br/>    project_name       = string<br/>    region             = string<br/>    pod_cidr           = string<br/>    talos_version      = string<br/>    kubernetes_version = string<br/>    cluster_endpoint   = string<br/>    load_balancer_dns  = string<br/>    client_configuration = object({<br/>      ca_certificate     = string<br/>      client_certificate = string<br/>      client_key         = string<br/>    })<br/>    control_plane_public_ips        = list(string)<br/>    control_plane_private_ips       = list(string)<br/>    worker_private_ips              = list(string)<br/>    node_count                      = number<br/>    worker_instance_profile_name    = string<br/>    worker_iam_role_arn             = string<br/>    worker_ami_id                   = string<br/>    worker_architecture             = string<br/>    karpenter_worker_machine_config = string<br/><br/>    # IRSA. The bucket is created here but named by the cluster module,<br/>    # because the issuer URL built from it is in the API server's machine<br/>    # config, and the cluster module is what renders that.<br/>    oidc_bucket     = string<br/>    oidc_issuer_url = string<br/><br/>    # Facts the cloud controller manager is given in its cloud config, now<br/>    # that a pod cannot read them from the instance metadata service.<br/>    vpc_id    = string<br/>    subnet_id = string<br/><br/>    # Admin credentials for the Kubernetes API, used to read the cluster's<br/>    # own OIDC discovery documents. The endpoints are not anonymous.<br/>    kubernetes_client_configuration = object({<br/>      ca_certificate     = string<br/>      client_certificate = string<br/>      client_key         = string<br/>    })<br/><br/>    tags = map(string)<br/>  })</pre> | n/a | yes |
+| cluster | Everything this module needs to know about the cluster it is bootstrapping. Pass the cluster module's bootstrap\_inputs output straight through. | <pre>object({<br/>    project_name       = string<br/>    region             = string<br/>    pod_cidr           = string<br/>    talos_version      = string<br/>    kubernetes_version = string<br/>    cluster_endpoint   = string<br/>    load_balancer_dns  = string<br/>    client_configuration = object({<br/>      ca_certificate     = string<br/>      client_certificate = string<br/>      client_key         = string<br/>    })<br/>    control_plane_public_ips        = list(string)<br/>    control_plane_private_ips       = list(string)<br/>    worker_private_ips              = list(string)<br/>    node_count                      = number<br/>    worker_instance_profile_name    = string<br/>    worker_iam_role_arn             = string<br/>    worker_ami_id                   = string<br/>    worker_architecture             = string<br/>    karpenter_worker_machine_config = string<br/><br/>    # IRSA. The bucket is created here but named by the cluster module,<br/>    # because the issuer URL built from it is in the API server's machine<br/>    # config, and the cluster module is what renders that.<br/>    oidc_bucket     = string<br/>    oidc_issuer_url = string<br/><br/>    # Facts the cloud controller manager is given in its cloud config, now<br/>    # that a pod cannot read them from the instance metadata service.<br/>    vpc_id    = string<br/>    subnet_id = string<br/><br/>    # The kubelet serving certificate approver only accepts requests for<br/>    # addresses inside it.<br/>    vpc_cidr = string<br/><br/>    # Admin credentials for the Kubernetes API, used to read the cluster's<br/>    # own OIDC discovery documents. The endpoints are not anonymous.<br/>    kubernetes_client_configuration = object({<br/>      ca_certificate     = string<br/>      client_certificate = string<br/>      client_key         = string<br/>    })<br/><br/>    tags = map(string)<br/>  })</pre> | n/a | yes |
 | cluster\_health\_timeout | How long to wait for the cluster to report healthy before giving up. This is a ceiling, not a delay: the check returns as soon as the cluster is ready. Terraform re-reads the health check on refresh, so this also bounds how long a plan blocks when the cluster is unreachable. | `string` | `"10m"` | no |
-| extras | Terraform-managed AWS resources that the Flux bootstrap repository consumes. They publish their credentials into flux-system secrets, so they require Flux. | <pre>object({<br/>    ebs       = bool<br/>    karpenter = bool<br/>  })</pre> | <pre>{<br/>  "ebs": false,<br/>  "karpenter": false<br/>}</pre> | no |
+| extras | Terraform-managed AWS resources that the Flux bootstrap repository consumes. They publish their credentials into flux-system secrets, so they require Flux. | <pre>object({<br/>    ebs                      = bool<br/>    karpenter                = bool<br/>    load_balancer_controller = optional(bool, false)<br/>  })</pre> | <pre>{<br/>  "ebs": false,<br/>  "karpenter": false,<br/>  "load_balancer_controller": false<br/>}</pre> | no |
 | flux | Flux bootstrap. Disabled by default; when enabled, Flux is bootstrapped from the git repository described here and takes ownership of everything in the cluster, Cilium's day-2 configuration included. | <pre>object({<br/>    enabled    = bool<br/>    git_url    = string<br/>    git_branch = string<br/>    ssh_key    = string<br/>  })</pre> | <pre>{<br/>  "enabled": false,<br/>  "git_branch": "",<br/>  "git_url": "",<br/>  "ssh_key": ""<br/>}</pre> | no |
 | hubble\_ca\_validity\_hours | Lifetime of the self-signed Hubble trust anchor, in hours. The default of 12 is carried over from before this was configurable and is almost certainly too short for a CA that cert-manager issues from - raise it, or move the trust anchor to cert-manager entirely. | `number` | `12` | no |
 | karpenter | Karpenter provisioning policy, published into the karpenter-config secret<br/>for the NodePool in the Flux bootstrap repository to read.<br/><br/>`capacity_types` is the list of EC2 purchase options the NodePool may<br/>provision, in no particular order - Karpenter's own price-capacity-optimized<br/>strategy decides between them, and listing spot first does not prefer it.<br/>The default allows both, which is what makes elastic capacity cost a<br/>fraction of the baseline; drop to ["on-demand"] for workloads that cannot<br/>absorb a two-minute interruption notice.<br/><br/>Spot is safe to allow here by construction: this module creates the<br/>interruption queue and the EventBridge rules that feed it, so Karpenter<br/>sees the reclamation notice and drains the node rather than losing it.<br/><br/>This only sets what Terraform publishes. The NodePool has to read it -<br/>see "Node autoscaling" in the README for the valuesFrom entry. | <pre>object({<br/>    capacity_types = optional(list(string), ["spot", "on-demand"])<br/>  })</pre> | `{}` | no |
+| kubelet\_csr\_approver\_enabled | Install the kubelet serving certificate approver. Set it to the cluster's hardening.kubelet\_serving\_certificates: that setting makes the kubelets request serving certificates from the cluster CA, and without an approver those requests stay pending and kubectl logs, exec, port-forward and metrics-server stop working. | `bool` | `false` | no |
+| kubelet\_csr\_approver\_version | kubelet-csr-approver chart version installed when kubelet\_csr\_approver\_enabled is set. Changing it affects new clusters only: this module stops reconciling the release after creating it, so Flux can adopt it. | `string` | `"1.2.16"` | no |
 
 ## Outputs
 
