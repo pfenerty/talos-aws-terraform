@@ -2,9 +2,24 @@
 # CoreDNS, Flux and everything after them can schedule; the full Cilium
 # configuration - WireGuard transparent encryption in strict mode, Hubble -
 # is applied afterwards by the Cilium HelmRelease in the Flux bootstrap
-# repository, which adopts this release.
+# repository.
 #
-# Two consequences follow, and both are deliberate:
+# That HelmRelease takes the objects over rather than upgrading this release,
+# which is why the release name here is not the one Flux uses
+# (kube-system-cilium). Flux finds no release of its own name, installs one,
+# and takes ownership of the existing objects - Cilium's object names and
+# selectors do not depend on the release name, so the two renders line up
+# exactly. This release is left behind at revision 1 and never changes.
+#
+# It has to be a separate release. The helm provider re-resolves the chart on
+# every plan and fails if the release's recorded version differs from what it
+# resolves, and ignore_changes does not stop it: Terraform implements
+# ignore_changes by copying the prior state into the configuration the
+# provider sees. A Flux upgrade of this release records the OCI chart's
+# version with a digest as build metadata (1.20.5+873a782bf106), which never
+# matches, so every plan and destroy after it failed.
+#
+# Consequences, all deliberate:
 #
 #   - There is a window between this install and Flux's first reconcile in
 #     which pod-to-pod traffic is not encrypted. It lasts as long as Flux
@@ -13,11 +28,19 @@
 #     never touches it again. Bumping cilium_bootstrap_version changes what a
 #     *new* cluster installs and does nothing to an existing one, because on
 #     an existing one Cilium belongs to Flux. Upgrade it there.
+#   - Keep cilium_bootstrap_version at the Flux repository's Cilium version.
+#     Flux's takeover is a server-side apply, which leaves behind any field
+#     only this release set: a ConfigMap key an older chart renders and the
+#     newer one dropped stays, with the older default.
+#   - `helm list` shows cilium-bootstrap as deployed. It owns nothing, but
+#     uninstalling it - which is what destroying this module does - deletes
+#     every object in its manifest, Flux's or not. On teardown that is the
+#     point; on a running cluster, never uninstall it by hand.
 #
 # Everything set below is required for Cilium to run on Talos at all, so the
 # minimal install is the full one minus encryption and Hubble.
 resource "helm_release" "cilium" {
-  name       = "kube-system-cilium"
+  name       = "cilium-bootstrap"
   repository = "https://helm.cilium.io"
   namespace  = "kube-system"
   chart      = "cilium"
@@ -70,6 +93,14 @@ resource "helm_release" "cilium" {
     {
       name  = "operator.replicas"
       value = var.operator_replicas
+    },
+    # Off, not left at the chart default (on, with Helm-generated
+    # certificates). Those certificate secrets are objects Flux's render does
+    # not have, so they would outlive the takeover; Flux turns Hubble on with
+    # certificates of its own.
+    {
+      name  = "hubble.enabled"
+      value = "false"
     },
   ]
 

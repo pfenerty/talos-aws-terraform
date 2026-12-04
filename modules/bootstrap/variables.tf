@@ -135,8 +135,8 @@ variable "karpenter" {
 # renovate: datasource=helm depName=cilium registryUrl=https://helm.cilium.io
 variable "cilium_bootstrap_version" {
   type        = string
-  default     = "1.20.2"
-  description = "Cilium chart version installed to get the cluster to Ready. Changing it affects new clusters only: on an existing cluster Cilium belongs to Flux, and this module deliberately stops reconciling the release after creating it."
+  default     = "1.20.5"
+  description = "Cilium chart version installed to get the cluster to Ready. Changing it affects new clusters only: on an existing cluster Cilium belongs to Flux, and this module deliberately stops reconciling the release after creating it. Keep it at the Flux repository's Cilium version: Flux takes the bootstrap objects over with a server-side apply, which leaves behind settings only an older chart renders."
 }
 
 variable "kubelet_csr_approver_enabled" {

@@ -29,15 +29,30 @@ Order matters here and is the reason this module exists separately:
 The `helm_release` here is the *bootstrap* install: enough Cilium for nodes
 to reach Ready, without WireGuard encryption or Hubble. It carries
 `lifecycle { ignore_changes = all }`, so Terraform creates it once and never
-reconciles it again, and the Cilium `HelmRelease` in the Flux bootstrap
-repository adopts the release and applies the full configuration.
+reconciles it again.
 
-Two consequences:
+It is named `cilium-bootstrap`, not `kube-system-cilium`, so the Cilium
+`HelmRelease` in the Flux bootstrap repository never upgrades it. Flux finds
+no release of its own name, installs `kube-system-cilium`, and takes
+ownership of the existing objects, whose names and selectors do not depend on
+the release name. Terraform's release stays at revision 1. If Flux upgraded
+it instead, its recorded chart version would stop matching what the helm
+provider resolves - an OCI chart's version carries a digest as build
+metadata - and every later plan and destroy would fail. `ignore_changes` does
+not prevent that check.
+
+Consequences:
 
 * Pod traffic is unencrypted between this install and Flux's first
   reconcile.
 * `cilium_bootstrap_version` only affects new clusters. Upgrading Cilium on
   a running cluster is Flux's job.
+* Keep `cilium_bootstrap_version` at the Flux repository's Cilium version.
+  The takeover is a server-side apply, so a setting only the older chart
+  renders survives it.
+* `helm list -n kube-system` shows `cilium-bootstrap` as deployed though it
+  owns nothing. Uninstalling it deletes every object in its manifest, which
+  is what destroying this module does on teardown. Never uninstall it by hand.
 
 ## Kubelet CSR approver ownership
 
@@ -144,7 +159,7 @@ Flux. Remove the patch and every Flux pod stays Pending forever.
 
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
-| cilium\_bootstrap\_version | Cilium chart version installed to get the cluster to Ready. Changing it affects new clusters only: on an existing cluster Cilium belongs to Flux, and this module deliberately stops reconciling the release after creating it. | `string` | `"1.20.2"` | no |
+| cilium\_bootstrap\_version | Cilium chart version installed to get the cluster to Ready. Changing it affects new clusters only: on an existing cluster Cilium belongs to Flux, and this module deliberately stops reconciling the release after creating it. Keep it at the Flux repository's Cilium version: Flux takes the bootstrap objects over with a server-side apply, which leaves behind settings only an older chart renders. | `string` | `"1.20.5"` | no |
 | cluster | Everything this module needs to know about the cluster it is bootstrapping. Pass the cluster module's bootstrap\_inputs output straight through. | <pre>object({<br/>    project_name       = string<br/>    region             = string<br/>    pod_cidr           = string<br/>    talos_version      = string<br/>    kubernetes_version = string<br/>    cluster_endpoint   = string<br/>    load_balancer_dns  = string<br/>    client_configuration = object({<br/>      ca_certificate     = string<br/>      client_certificate = string<br/>      client_key         = string<br/>    })<br/>    control_plane_public_ips        = list(string)<br/>    control_plane_private_ips       = list(string)<br/>    worker_private_ips              = list(string)<br/>    node_count                      = number<br/>    worker_instance_profile_name    = string<br/>    worker_iam_role_arn             = string<br/>    worker_ami_id                   = string<br/>    worker_architecture             = string<br/>    karpenter_worker_machine_config = string<br/><br/>    # IRSA. The bucket is created here but named by the cluster module,<br/>    # because the issuer URL built from it is in the API server's machine<br/>    # config, and the cluster module is what renders that.<br/>    oidc_bucket     = string<br/>    oidc_issuer_url = string<br/><br/>    # Facts the cloud controller manager is given in its cloud config, now<br/>    # that a pod cannot read them from the instance metadata service.<br/>    vpc_id    = string<br/>    subnet_id = string<br/><br/>    # The kubelet serving certificate approver only accepts requests for<br/>    # addresses inside it.<br/>    vpc_cidr = string<br/><br/>    # Admin credentials for the Kubernetes API, used to read the cluster's<br/>    # own OIDC discovery documents. The endpoints are not anonymous.<br/>    kubernetes_client_configuration = object({<br/>      ca_certificate     = string<br/>      client_certificate = string<br/>      client_key         = string<br/>    })<br/><br/>    tags = map(string)<br/>  })</pre> | n/a | yes |
 | cluster\_health\_timeout | How long to wait for the cluster to report healthy before giving up. This is a ceiling, not a delay: the check returns as soon as the cluster is ready. Terraform re-reads the health check on refresh, so this also bounds how long a plan blocks when the cluster is unreachable. | `string` | `"10m"` | no |
 | extras | Terraform-managed AWS resources that the Flux bootstrap repository consumes. They publish their credentials into flux-system secrets, so they require Flux. | <pre>object({<br/>    ebs                      = bool<br/>    karpenter                = bool<br/>    load_balancer_controller = optional(bool, false)<br/>  })</pre> | <pre>{<br/>  "ebs": false,<br/>  "karpenter": false,<br/>  "load_balancer_controller": false<br/>}</pre> | no |
