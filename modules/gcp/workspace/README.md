@@ -12,7 +12,6 @@ scripts/devbox ssh       # tsh ssh dev@devbox
 scripts/devbox down      # delete it now; the data disk stays
 scripts/devbox status
 scripts/devbox snapshot  # on-demand snapshot of the data disk
-scripts/devbox bootstrap # once per data disk: dotfiles, Claude Code, Rex
 ```
 
 Run these inside the repo's Flox env (`flox activate`), which provides `tsh`.
@@ -54,18 +53,18 @@ timer *before* installing Docker and Flox. If a later step fails, the VM is
 still reachable and still powers itself off. Docker is rootful with
 `br_netfilter` loaded, which Talos-in-Docker dev clusters need.
 
-## Your tools: `devbox bootstrap`
+## Claude Code and Rex
 
-The boot script sets up the machine. Your own tools come from your dotfiles,
-applied once per data disk with `devbox bootstrap`. It forwards your Mac's
-ssh-agent through Teleport, so chezmoi can clone the private dotfiles repo
-with your GitHub key, and nothing secret is left on the box. The dotfiles
-install Claude Code and a per-user Rex server into `~/.local`, on the data
-disk. Rex's lingering flag lives on the boot disk, so the boot script turns it
-on again (`loginctl enable-linger dev`) on every VM.
+The boot script installs both for `dev`, into `~/.local` on the data disk: so
+once per data disk, and skipped on every boot after. Claude Code updates
+itself. Rex is the per-user install (`--user`), and `rex server install` sets
+up its service. Rex's lingering flag, which starts that service at boot, lives
+on the boot disk, so the script turns it on again (`loginctl enable-linger
+dev`) on every VM.
 
-Running it again later runs `chezmoi update`. It needs your GitHub key in the
-local agent: `ssh-add --apple-use-keychain ~/.ssh/id_ed25519`.
+They're last in the boot script, so a failed download can't stop the Teleport
+node or the idle timer. The first boot on a new data disk takes a couple of
+minutes longer while they install.
 
 ## Joining Teleport
 
