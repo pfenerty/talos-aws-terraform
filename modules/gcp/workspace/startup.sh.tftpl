@@ -34,10 +34,75 @@ fi
 echo 'dev ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-dev
 chmod 0440 /etc/sudoers.d/90-dev
 
+# --- The agent user ---------------------------------------------------------
+# Coding agents run as agent, not dev, so they can't use anything dev logs in
+# to on this box (gh, gcloud, claude, tsh, the forwarded ssh-agent) and their
+# actions carry their own identities. No sudo, and not in the docker group
+# (rootful Docker is root in all but name). dev starts agent sessions with
+# devbox-agent, below.
+if ! id agent >/dev/null 2>&1; then
+  useradd --uid 2001 --create-home --home-dir /home/agent --shell /bin/bash agent
+fi
+# Each home readable by its owner only, and the node's Teleport identity by
+# root only. Enforced on every boot, since the disk outlives any one VM.
+chmod 0750 /home/dev /home/agent
+chmod 0700 /data/teleport
+
+# agent mustn't reach the metadata server: its token is the VM's own Google
+# identity (devbox@), which is also what Teleport's GCP join trusts. A unit
+# rather than a one-off rule, so it is in place before agent's user services
+# start on any later boot of this VM.
+cat > /usr/local/sbin/devbox-agent-firewall <<'FIREWALL'
+#!/bin/bash
+set -eu
+for rule in "iptables -d 169.254.169.254" "ip6tables -d fd20:ce::254"; do
+  set -- $rule
+  cmd=$1; shift
+  $cmd -C OUTPUT -m owner --uid-owner 2001 "$@" -j REJECT 2>/dev/null ||
+    $cmd -I OUTPUT 1 -m owner --uid-owner 2001 "$@" -j REJECT
+done
+FIREWALL
+chmod 0755 /usr/local/sbin/devbox-agent-firewall
+cat > /etc/systemd/system/devbox-agent-firewall.service <<'UNIT'
+[Unit]
+Description=Keep the agent user away from the GCE metadata server
+DefaultDependencies=no
+Before=network-pre.target user@2001.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/devbox-agent-firewall
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now devbox-agent-firewall.service
+
+# dev runs `devbox-agent CMD` (from a Rex pane, say) to run CMD as agent, in
+# agent's home, with a fresh login environment: nothing of dev's carries over
+# but the terminal settings. Not `sudo -i`, which re-quotes the arguments and
+# breaks any that hold newlines.
+cat > /usr/local/bin/devbox-agent <<'WRAPPER'
+#!/bin/bash
+# devbox-agent [CMD...]: run CMD (default: a login shell) as the agent user.
+cd /
+[ $# -gt 0 ] || set -- bash -l
+exec sudo -u agent -- env -i HOME=/home/agent USER=agent LOGNAME=agent \
+  SHELL=/bin/bash PATH=/usr/local/bin:/usr/bin:/bin \
+  TERM="$${TERM:-xterm-256color}" COLORTERM="$${COLORTERM:-}" LANG="$${LANG:-C.UTF-8}" \
+  bash -lc 'cd ~ && exec "$@"' devbox-agent "$@"
+WRAPPER
+chmod 0755 /usr/local/bin/devbox-agent
+
 # Start dev's user services (the Rex server, from `rex server install`) at
 # boot without a login. systemd keeps this flag on the boot disk, so every
 # new VM sets it again. The units themselves are in ~/.config, on the data disk.
 loginctl enable-linger dev
+# And agent's, so it has /run/user/2001 (and, later, rootless Docker).
+loginctl enable-linger agent
 
 # Teleport and the idle timer come first: if anything later fails, the VM
 # is still reachable and still powers itself off.
@@ -175,6 +240,10 @@ as_dev() { runuser -l dev -c "$1"; }
 if [ ! -x /home/dev/.local/bin/claude ]; then
   as_dev 'curl -fsSL --retry 10 --retry-all-errors https://claude.ai/install.sh | bash'
 fi
+# agent gets its own copy, in its own home.
+if [ ! -x /home/agent/.local/bin/claude ]; then
+  runuser -l agent -c 'curl -fsSL --retry 10 --retry-all-errors https://claude.ai/install.sh | bash'
+fi
 
 # Rex for dev only (--user): ~/.local/bin/rex. Then `rex server install` sets
 # up dev's Rex service, which lingering (above) starts at boot. Its units are
@@ -185,27 +254,42 @@ fi
 
 # Rex joins the tailnet as device "devbox" with its built-in Tailscale, so Rex
 # on iPhone reaches it without Teleport, and always runs (rather than waiting
-# for a connection) so the tailnet device stays online. The override and the
-# tailnet login both live under ~dev on the data disk, so this only acts on a
-# fresh disk. Signing in is then one step: open the link `rex server status`
-# prints (scripts/devbox tailnet shows it).
+# for a connection) so the tailnet device stays online.
+#
+# Rex keys its state by machine ID, and every VM has a new one. The first
+# machine to use ~/.local/state/rex claims it (machine-owner); any later one
+# starts over in machines/<key>, with no tailnet login and no sessions. Only
+# one VM ever uses this disk at a time, so each server start drops the claim
+# and takes the state over: the same tailnet device, signed in once per disk
+# (open the link `scripts/devbox tailnet` shows). Rewritten on every boot so a
+# change here reaches an existing disk; the server restarts only if it changed.
 dropin=/home/dev/.config/systemd/user/rex.service.d/tailscale.conf
-if [ -x /home/dev/.local/bin/rex ] && [ ! -f "$dropin" ]; then
+if [ -x /home/dev/.local/bin/rex ]; then
   as_dev 'mkdir -p ~/.config/systemd/user/rex.service.d'
-  cat > "$dropin" <<'REXDROPIN'
+  cat > "$dropin.new" <<'REXDROPIN'
 [Service]
+ExecStartPre=-/bin/rm -f %h/.local/state/rex/machine-owner
 ExecStart=
 ExecStart=%h/.local/bin/rex server run --log-format text --tailscale --tailscale-hostname devbox
 Restart=always
 REXDROPIN
-  chown dev:dev "$dropin"
-  for _ in $(seq 1 30); do [ -S /run/user/2000/bus ] && break; sleep 2; done
-  runuser -u dev -- env XDG_RUNTIME_DIR=/run/user/2000 sh -c \
-    'systemctl --user daemon-reload && systemctl --user enable rex.service && systemctl --user restart rex.service'
+  chown dev:dev "$dropin.new"
+  if cmp -s "$dropin.new" "$dropin"; then
+    rm -f "$dropin.new"
+  else
+    mv "$dropin.new" "$dropin"
+    for _ in $(seq 1 30); do [ -S /run/user/2000/bus ] && break; sleep 2; done
+    runuser -u dev -- env XDG_RUNTIME_DIR=/run/user/2000 sh -c \
+      'systemctl --user daemon-reload && systemctl --user enable rex.service && systemctl --user restart rex.service'
+  fi
 fi
 
-# dev's login shell finds ~/.local/bin (Ubuntu's ~/.profile adds it only if
-# it existed at login), and tsh sessions get it too.
+# Login shells find ~/.local/bin (Ubuntu's ~/.profile adds it only if it
+# existed at login), and tsh sessions get it too. A shell from sudo -i (as in
+# devbox-agent) has no XDG_RUNTIME_DIR, which systemctl --user needs.
 cat > /etc/profile.d/devbox-local-bin.sh <<'PROFILE'
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac
+if [ -z "$${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+fi
 PROFILE
