@@ -6,6 +6,7 @@
 #   devbox status    the VM, its data disk and its Teleport node
 #   devbox ssh [..]  tsh ssh dev@devbox, passing any extra arguments
 #   devbox snapshot  take an on-demand snapshot of the data disk
+#   devbox tailnet   the box's Rex server on your tailnet: status, or the sign-in link
 #
 # Needs gcloud (logged in) and tsh (tsh login --proxy=...). Settings come from
 # the environment, with this lab's values as defaults.
@@ -122,10 +123,15 @@ snapshot() {
   echo "Snapshot $snap created."
 }
 
+tailnet() {
+  tsh ssh "$LOGIN@$NAME" \
+    'XDG_RUNTIME_DIR=/run/user/$(id -u) ~/.local/bin/rex server status 2>&1 | grep -iE "tailscale|authenticate|ts\.net"'
+}
+
 cmd="${1:-status}"
 shift || true
 case "$cmd" in
-  up | down | status | ssh | snapshot) preflight "$cmd" ;;
+  up | down | status | ssh | snapshot | tailnet) preflight "$cmd" ;;
 esac
 case "$cmd" in
   up) up ;;
@@ -133,5 +139,6 @@ case "$cmd" in
   status) status ;;
   ssh) exec tsh ssh "$@" "$LOGIN@$NAME" ;;
   snapshot) snapshot ;;
+  tailnet) tailnet ;;
   *) sed -n '2,12p' "$0" >&2; exit 2 ;;
 esac

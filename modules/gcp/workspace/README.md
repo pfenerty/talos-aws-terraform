@@ -12,6 +12,7 @@ scripts/devbox ssh       # tsh ssh dev@devbox
 scripts/devbox down      # delete it now; the data disk stays
 scripts/devbox status
 scripts/devbox snapshot  # on-demand snapshot of the data disk
+scripts/devbox tailnet   # the Rex server's tailnet status, or its sign-in link
 ```
 
 Run these inside the repo's Flox env (`flox activate`), which provides `tsh`.
@@ -66,6 +67,24 @@ They're last in the boot script, so a failed download can't stop the Teleport
 node or the idle timer. The first boot on a new data disk takes a couple of
 minutes longer while they install.
 
+## Rex from iPhone and Mac
+
+dev's Rex server also joins your tailnet with Rex's built-in Tailscale, as the
+device `devbox`, so Rex for iOS (which can't run `tsh`) reaches it. The Mac can
+use either address: `ssh://devbox` through Teleport, or the tailnet. Both reach
+the same server and the same sessions. Rex only lets in the Tailscale user who
+owns the device.
+
+The server runs all the time, rather than only when a connection arrives, so
+the tailnet device is online as soon as the VM boots. Its override and its
+tailnet login are under `~dev`, on the data disk, so a new VM comes back as
+the same device. On a fresh data disk the boot script writes the override,
+and `scripts/devbox tailnet` shows the link to sign it in, once.
+
+Sessions over Tailscale don't pass through Teleport, so they aren't in
+Teleport's session recordings. A connected Rex app counts as activity for the
+idle power-off.
+
 ## Joining Teleport
 
 The node uses the GCP join method. It presents its Google-signed identity
@@ -81,7 +100,8 @@ needs the `dev` login (`tctl users update <you> --set-logins=<you>,dev`).
 
 ## Idle detection
 
-Busy means any of: a Teleport session (a `teleport exec` process), a `claude`
+Busy means any of: a Teleport session (a `teleport exec` process), a Rex app
+attached to dev's server (`rex client ls`, ignoring `cli` clients), a `claude`
 process that used CPU since the last 5-minute check, a 5-minute load average
 above 0.3, or a fresh keepalive file. `who` isn't used: Teleport doesn't record
 sessions in utmp. Logs: `journalctl -t devbox-idle`.

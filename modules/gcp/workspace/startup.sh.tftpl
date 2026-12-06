@@ -66,7 +66,7 @@ RestartSec=15
 UNIT
 
 # --- Idle shutdown ----------------------------------------------------------
-# Every 5 minutes. Busy means any of: a login or Teleport session, claude
+# Every 5 minutes. Busy means any of: a Teleport session, a Rex app attached, claude
 # processes that used CPU since the last check, 5-minute load above 0.3, or
 # ~dev/.devbox-keepalive touched in the last 4 hours. After ${idle_minutes}
 # idle minutes in a row, power off; the next `devbox up` makes a fresh VM.
@@ -89,6 +89,14 @@ busy=""
 pgrep -f '/bin/teleport exec$' >/dev/null && busy="teleport session"
 if awk '{ exit !($2 > 0.3) }' /proc/loadavg; then busy="load"; fi
 if [ -n "$(find /home/dev/.devbox-keepalive -mmin -240 2>/dev/null)" ]; then busy="keepalive"; fi
+
+# A Rex app (Mac or iPhone, over Teleport or Tailscale) attached to dev's
+# server. The rex command itself shows up as a "cli" client; skip it.
+if [ -x /home/dev/.local/bin/rex ]; then
+  apps=$(runuser -u dev -- env XDG_RUNTIME_DIR=/run/user/2000 /home/dev/.local/bin/rex client ls --json 2>/dev/null |
+    jq '[.clients[] | select(.info.kind != "cli")] | length' 2>/dev/null)
+  [ "$apps" -gt 0 ] 2>/dev/null && busy="rex app"
+fi
 
 # Cumulative CPU seconds of every claude process, compared with last time.
 cpu=$(ps -C claude -o times= 2>/dev/null | awk '{ s += $1 } END { print s + 0 }')
@@ -173,6 +181,27 @@ fi
 # in ~/.config, also on the data disk, so they survive.
 if [ ! -x /home/dev/.local/bin/rex ]; then
   as_dev 'curl -fsSL --retry 10 --retry-all-errors https://pkgs.superlogical.com/rex/install.sh | sh -s -- --user'
+fi
+
+# Rex joins the tailnet as device "devbox" with its built-in Tailscale, so Rex
+# on iPhone reaches it without Teleport, and always runs (rather than waiting
+# for a connection) so the tailnet device stays online. The override and the
+# tailnet login both live under ~dev on the data disk, so this only acts on a
+# fresh disk. Signing in is then one step: open the link `rex server status`
+# prints (scripts/devbox tailnet shows it).
+dropin=/home/dev/.config/systemd/user/rex.service.d/tailscale.conf
+if [ -x /home/dev/.local/bin/rex ] && [ ! -f "$dropin" ]; then
+  as_dev 'mkdir -p ~/.config/systemd/user/rex.service.d'
+  cat > "$dropin" <<'REXDROPIN'
+[Service]
+ExecStart=
+ExecStart=%h/.local/bin/rex server run --log-format text --tailscale --tailscale-hostname devbox
+Restart=always
+REXDROPIN
+  chown dev:dev "$dropin"
+  for _ in $(seq 1 30); do [ -S /run/user/2000/bus ] && break; sleep 2; done
+  runuser -u dev -- env XDG_RUNTIME_DIR=/run/user/2000 sh -c \
+    'systemctl --user daemon-reload && systemctl --user enable rex.service && systemctl --user restart rex.service'
 fi
 
 # dev's login shell finds ~/.local/bin (Ubuntu's ~/.profile adds it only if
