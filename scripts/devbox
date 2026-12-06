@@ -6,6 +6,9 @@
 #   devbox status    the VM, its data disk and its Teleport node
 #   devbox ssh [..]  tsh ssh dev@devbox, passing any extra arguments
 #   devbox snapshot  take an on-demand snapshot of the data disk
+#   devbox bootstrap set up the dev user's home once per data disk: your dotfiles
+#                    (chezmoi), which install Claude Code and Rex. Needs your
+#                    GitHub key in the local ssh-agent, which is forwarded.
 #
 # Needs gcloud (logged in) and tsh (tsh login --proxy=...). Settings come from
 # the environment, with this lab's values as defaults.
@@ -122,10 +125,45 @@ snapshot() {
   echo "Snapshot $snap created."
 }
 
+bootstrap() {
+  local dotfiles="${DEVBOX_DOTFILES:-git@github.com:pfenerty/dotfiles.git}"
+  # Teleport's own keys don't count: GitHub needs a key it knows.
+  if ! ssh-add -L 2>/dev/null | grep -qv 'teleport:'; then
+    echo "devbox: no GitHub key in your ssh-agent; the dotfiles clone needs one. Add it with:" >&2
+    echo "  ssh-add --apple-use-keychain ~/.ssh/id_ed25519" >&2
+    exit 1
+  fi
+  # Trust GitHub's host keys as this Mac already does, rather than on first
+  # use. Passed base64-encoded as an argument, which keeps stdin for the script.
+  local github_keys
+  github_keys="$(ssh-keygen -F github.com | grep -v '^#' | base64 | tr -d '\n')"
+  [ -n "$github_keys" ] || { echo "devbox: github.com isn't in ~/.ssh/known_hosts; run 'ssh -T git@github.com' once" >&2; exit 1; }
+
+  echo "Bootstrapping $LOGIN@$NAME from $dotfiles (forwarding your ssh-agent)..."
+  tsh ssh -A "$LOGIN@$NAME" bash -s -- "$dotfiles" "$github_keys" <<'REMOTE'
+set -euo pipefail
+dotfiles="$1"
+mkdir -p ~/.ssh ~/.local/bin
+chmod 700 ~/.ssh
+touch ~/.ssh/known_hosts
+echo "$2" | base64 -d | while read -r line; do
+  grep -qxF "$line" ~/.ssh/known_hosts || echo "$line" >> ~/.ssh/known_hosts
+done
+export PATH="$HOME/.local/bin:$PATH"
+command -v chezmoi >/dev/null || sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+if [ -d ~/.local/share/chezmoi/.git ]; then
+  chezmoi update --apply
+else
+  chezmoi init --apply "$dotfiles"
+fi
+echo "bootstrap done: $(command -v claude || echo 'claude missing'), $(command -v rex || echo 'rex missing')"
+REMOTE
+}
+
 cmd="${1:-status}"
 shift || true
 case "$cmd" in
-  up | down | status | ssh | snapshot) preflight "$cmd" ;;
+  up | down | status | ssh | snapshot | bootstrap) preflight "$cmd" ;;
 esac
 case "$cmd" in
   up) up ;;
@@ -133,5 +171,6 @@ case "$cmd" in
   status) status ;;
   ssh) exec tsh ssh "$@" "$LOGIN@$NAME" ;;
   snapshot) snapshot ;;
+  bootstrap) bootstrap ;;
   *) sed -n '2,12p' "$0" >&2; exit 2 ;;
 esac

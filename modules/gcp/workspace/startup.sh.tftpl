@@ -34,6 +34,11 @@ fi
 echo 'dev ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-dev
 chmod 0440 /etc/sudoers.d/90-dev
 
+# Start dev's user services (the Rex server, from `rex server install`) at
+# boot without a login. systemd keeps this flag on the boot disk, so every
+# new VM sets it again. The units themselves are in ~/.config, on the data disk.
+loginctl enable-linger dev
+
 # Teleport and the idle timer come first: if anything later fails, the VM
 # is still reachable and still powers itself off.
 
@@ -144,8 +149,7 @@ fi
 systemctl enable --now docker
 
 # --- Flox -------------------------------------------------------------------
-# /nix is on the data disk, so the store survives; only the daemon and its
-# config are reinstalled.
+# Installed fresh on every VM: /nix is on the boot disk (see above).
 if ! command -v flox >/dev/null; then
   curl -fsSL --retry 10 --retry-all-errors -o /tmp/flox.deb \
     "https://downloads.flox.dev/by-env/stable/deb/flox.$(uname -m)-linux.deb"
