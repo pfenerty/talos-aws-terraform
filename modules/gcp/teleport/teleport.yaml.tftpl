@@ -1,0 +1,33 @@
+version: v3
+teleport:
+  data_dir: /var/lib/teleport
+  log:
+    output: stderr
+    severity: INFO
+    format:
+      output: text
+  storage:
+    type: firestore
+    project_id: ${project_id}
+    collection_name: ${cluster_data}
+    audit_events_uri:
+      - firestore://${events}?projectID=${project_id}
+    audit_sessions_uri: gs://${sessions_bucket}/records?projectID=${project_id}
+auth_service:
+  enabled: true
+  cluster_name: ${domain}
+  proxy_listener_mode: multiplex
+  authentication:
+    type: local
+    second_factors: ["webauthn", "otp"]
+    webauthn:
+      rp_id: ${domain}
+proxy_service:
+  enabled: true
+  web_listen_addr: 0.0.0.0:443
+  public_addr: ${domain}:443
+  acme:
+    enabled: true
+    email: ${acme_email}
+ssh_service:
+  enabled: false
