@@ -89,8 +89,9 @@ data "talos_cluster_health" "this" {
   worker_nodes         = var.cluster.worker_private_ips
 
   # Node addresses are private, so the client reaches them through a control
-  # plane node's public address.
-  endpoints = var.cluster.control_plane_public_ips
+  # plane node's Talos API: its public address, or its private one when the
+  # APIs are private and Terraform runs inside the VPC.
+  endpoints = var.cluster.talos_endpoints
 
   timeouts = {
     read = var.cluster_health_timeout

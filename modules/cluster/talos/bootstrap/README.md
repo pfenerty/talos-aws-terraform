@@ -34,8 +34,8 @@ No modules.
 |------|-------------|------|---------|:--------:|
 | client\_configuration | Talos client certificates produced by the config module. | <pre>object({<br/>    ca_certificate     = string<br/>    client_certificate = string<br/>    client_key         = string<br/>  })</pre> | n/a | yes |
 | config\_output\_path | Directory to write the generated kubeconfig into. Null writes nothing; the kubeconfig is an output regardless. | `string` | `null` | no |
+| endpoint | Address the Talos API of a control plane node is reached at: its public IP, or its private IP when the cluster's APIs are private. | `string` | n/a | yes |
 | private\_ip | Private IP of the same control plane node, used as the Talos node address. | `string` | n/a | yes |
-| public\_ip | Public IP of a control plane node, used as the Talos API endpoint. | `string` | n/a | yes |
 
 ## Outputs
 

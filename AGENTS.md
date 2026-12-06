@@ -22,7 +22,12 @@ other repos and how changes propagate between them.
 | `main.tf`, `variables.tf`, `outputs.tf` | Root convenience wrapper over the two modules |
 | `modules/cluster` | VPC, LB, ASGs, Talos machine config + bootstrap (`aws`, `talos`, `local`) |
 | `modules/bootstrap` | Cilium, health gate, Flux, OIDC/IRSA, Karpenter AWS side (`kubernetes`, `helm`, `flux`) |
+| `modules/network` | VPC and public subnets; called by `modules/cluster` unless it is given `network` |
+| `modules/runner` | Fargate OpenTofu runner for `private_api` clusters, its image (`image/`), and the state bucket |
+| `modules/teleport` | Standalone self-hosted Teleport server |
+| `scripts/remote.sh` | Laptop side of the runner: upload, run-task, follow logs, ECS Exec shell |
 | `examples/full` | Provider configuration and a working call. Its state and tfvars are local and gitignored |
+| `examples/private` | Two stages: `runner/` (network + runner, applied locally), `cluster/` (applied through the runner) |
 | `docs/hardening.md` | STIG/CIS accounting |
 
 ## Quality gates

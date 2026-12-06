@@ -1,86 +1,79 @@
-data "aws_availability_zones" "available" {
-  state = "available"
+# The cluster's network, created by modules/network unless the caller hands
+# one in. Everything else here - the security groups and the API load
+# balancer - is the cluster's own either way.
+module "network" {
+  count  = var.network == null ? 1 : 0
+  source = "../../../network"
+
+  name               = var.project_name
+  availability_zones = var.availability_zones
+  vpc_cidr           = var.vpc_cidr
+  cluster_tag_value  = "owned"
+  tags               = var.tags
+}
+
+# These resources used to be declared here. The moves keep an existing
+# cluster's VPC and subnets in place rather than replacing them, and the
+# cluster with them.
+moved {
+  from = aws_vpc.this
+  to   = module.network[0].aws_vpc.this
+}
+
+moved {
+  from = aws_subnet.this
+  to   = module.network[0].aws_subnet.this
+}
+
+moved {
+  from = aws_default_security_group.this
+  to   = module.network[0].aws_default_security_group.this
+}
+
+moved {
+  from = aws_internet_gateway.this
+  to   = module.network[0].aws_internet_gateway.this
+}
+
+moved {
+  from = aws_route.internet_gateway
+  to   = module.network[0].aws_route.internet_gateway
+}
+
+# A network handed in is read back for the facts the cluster needs: the VPC's
+# CIDR, and each subnet's zone and tags.
+data "aws_vpc" "given" {
+  count = var.network != null ? 1 : 0
+  id    = var.network.vpc_id
+}
+
+# count over the list rather than for_each over its values: the IDs are not
+# known at plan when the network is created in the same configuration, but
+# how many there are is.
+data "aws_subnet" "given" {
+  count = var.network != null ? length(var.network.subnet_ids) : 0
+  id    = var.network.subnet_ids[count.index]
+
+  lifecycle {
+    # The cloud controller manager finds the cluster's subnets by this tag,
+    # and puts load balancers nowhere without it. modules/network sets it.
+    postcondition {
+      condition     = contains(["owned", "shared"], lookup(self.tags, "kubernetes.io/cluster/${var.project_name}", ""))
+      error_message = "Subnet ${self.id} is not tagged kubernetes.io/cluster/${var.project_name} = owned or shared. Create the network with modules/network, or tag the subnets as its README describes."
+    }
+
+    postcondition {
+      condition     = self.vpc_id == var.network.vpc_id
+      error_message = "Subnet ${self.id} is not in VPC ${var.network.vpc_id}."
+    }
+  }
 }
 
 locals {
-  # Pinning availability_zones is strongly recommended. Left unset, the subnet
-  # layout is derived from whatever AWS currently reports for the region, so
-  # AWS adding an Availability Zone silently changes it.
-  availability_zones = var.availability_zones != null ? var.availability_zones : data.aws_availability_zones.available.names
-
-  # Keyed by Availability Zone rather than by position. With count, the list
-  # index was the resource address, so an AZ appearing or disappearing shifted
-  # every subnet after it and Terraform would destroy and recreate them - and
-  # the cluster with them.
-  subnet_cidrs = { for index, zone in local.availability_zones : zone => cidrsubnet(var.vpc_cidr, 8, index) }
-
-  # Ordered by zone rather than by map key so that the list handed to the load
-  # balancer and the compute module does not reorder between plans.
-  subnet_ids = [for zone in local.availability_zones : aws_subnet.this[zone].id]
-}
-
-resource "aws_vpc" "this" {
-  tags = merge(var.tags, {
-    Name = var.project_name
-  })
-
-  cidr_block = var.vpc_cidr
-
-  # Both on, and both stated, because the second is not the default for a VPC
-  # created here and its absence is easy to miss. With DNS hostnames off the
-  # Amazon DNS server does not resolve instances' private names, so
-  # ip-172-31-2-183.us-east-2.compute.internal - the name every node registers
-  # under - resolves to nothing. That is invisible until something looks a node
-  # up by name, and the kubelet serving certificate approver does exactly that:
-  # it denies any request whose name it cannot resolve to the requesting
-  # address. Enabling it also gives instances with a public IP a public DNS
-  # name, which costs nothing and exposes nothing the IP does not.
-  enable_dns_support   = true
-  enable_dns_hostnames = true
-}
-
-resource "aws_subnet" "this" {
-  for_each = local.subnet_cidrs
-
-  vpc_id            = aws_vpc.this.id
-  availability_zone = each.key
-
-  cidr_block = each.value
-
-  # Karpenter picks the subnets it launches into by tag. The tag is inert when
-  # Karpenter is not installed, so it is not gated on the post-install flag.
-  tags = merge(var.tags, {
-    Name = "${var.project_name}-${each.key}"
-
-    "karpenter.sh/discovery" = var.project_name
-
-    # How the AWS Load Balancer Controller and the in-tree cloud provider find
-    # subnets to put internet-facing load balancers in.
-    "kubernetes.io/role/elb" = "1"
-  })
-}
-
-# AWS creates a default security group per VPC that allows all traffic between
-# anything assigned to it. Nothing here uses it, but it exists and is
-# attachable, so it is adopted with no rules rather than left open.
-resource "aws_default_security_group" "this" {
-  vpc_id = aws_vpc.this.id
-
-  tags = merge(var.tags, {
-    Name = "${var.project_name}-default-unused"
-  })
-}
-
-resource "aws_internet_gateway" "this" {
-  vpc_id = aws_vpc.this.id
-
-  tags = var.tags
-}
-
-resource "aws_route" "internet_gateway" {
-  route_table_id         = aws_vpc.this.main_route_table_id
-  destination_cidr_block = "0.0.0.0/0"
-  gateway_id             = aws_internet_gateway.this.id
+  vpc_id             = var.network == null ? module.network[0].vpc_id : var.network.vpc_id
+  vpc_cidr           = var.network == null ? module.network[0].vpc_cidr : data.aws_vpc.given[0].cidr_block
+  subnet_ids         = var.network == null ? module.network[0].subnet_ids : var.network.subnet_ids
+  availability_zones = var.network == null ? module.network[0].availability_zones : data.aws_subnet.given[*].availability_zone
 }
 
 # Rules live in aws_vpc_security_group_{ingress,egress}_rule rather than in
@@ -91,7 +84,7 @@ resource "aws_route" "internet_gateway" {
 resource "aws_security_group" "internal" {
   name        = "${var.project_name}-internal"
   description = "Node-to-node traffic for the ${var.project_name} cluster"
-  vpc_id      = aws_vpc.this.id
+  vpc_id      = local.vpc_id
 
   # Same discovery tag as the subnets: this is the security group Karpenter
   # attaches to the nodes it launches, and it is what lets them reach the
@@ -129,7 +122,7 @@ resource "aws_vpc_security_group_egress_rule" "internal_ipv6" {
 resource "aws_security_group" "control_plane" {
   name        = "${var.project_name}-talos-control-plane"
   description = "External API access to the ${var.project_name} control plane"
-  vpc_id      = aws_vpc.this.id
+  vpc_id      = local.vpc_id
 
   tags = var.tags
 }
@@ -140,7 +133,7 @@ resource "aws_vpc_security_group_ingress_rule" "kubernetes_api" {
   from_port         = 6443
   to_port           = 6443
   security_group_id = aws_security_group.control_plane.id
-  cidr_ipv4         = var.kubernetes_api_allowed_cidr
+  cidr_ipv4         = var.private_api ? local.vpc_cidr : var.kubernetes_api_allowed_cidr
 }
 
 resource "aws_vpc_security_group_ingress_rule" "talos_api" {
@@ -149,7 +142,7 @@ resource "aws_vpc_security_group_ingress_rule" "talos_api" {
   from_port         = 50000
   to_port           = 50000
   security_group_id = aws_security_group.control_plane.id
-  cidr_ipv4         = var.talos_api_allowed_cidr
+  cidr_ipv4         = var.private_api ? local.vpc_cidr : var.talos_api_allowed_cidr
 }
 
 # One load balancer node per subnet, and AWS bills a public IPv4 address for
@@ -157,8 +150,12 @@ resource "aws_vpc_security_group_ingress_rule" "talos_api" {
 # unset: in a six-zone region this is six addresses rather than the two or
 # three a control plane actually needs. See "Cost" in the README.
 resource "aws_lb" "this" {
-  name               = var.project_name
-  internal           = false
+  name = var.project_name
+  # Internal when the APIs are private: its DNS name still resolves
+  # publicly, but to addresses inside the VPC. Changing this replaces the
+  # load balancer, and its new DNS name is the cluster endpoint in every
+  # machine config, so it is a choice to make when a cluster is created.
+  internal           = var.private_api
   load_balancer_type = "network"
 
   # Billed: traffic a load balancer node forwards to a target in another zone
@@ -181,7 +178,7 @@ resource "aws_lb_target_group" "this" {
   name        = var.project_name
   port        = "6443"
   protocol    = "TCP"
-  vpc_id      = aws_vpc.this.id
+  vpc_id      = local.vpc_id
   target_type = "instance"
 
   tags = var.tags

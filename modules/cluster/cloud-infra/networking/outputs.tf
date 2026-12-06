@@ -1,5 +1,5 @@
 output "vpc_id" {
-  value = aws_vpc.this.id
+  value = local.vpc_id
 }
 
 output "load_balancer_dns" {
@@ -28,4 +28,8 @@ output "control_plane_security_group_id" {
 
 output "internal_security_group_id" {
   value = aws_security_group.internal.id
+}
+
+output "vpc_cidr" {
+  value = local.vpc_cidr
 }
