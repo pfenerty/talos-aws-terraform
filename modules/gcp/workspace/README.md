@@ -126,20 +126,34 @@ place on every boot.
 | Teleport | bot `devbox-agent` | tbot (root) joins with the VM's GCP identity. Its role can only fetch its workload identity: no logins, nodes or clusters |
 | Google Cloud | `devbox-agent@` | tbot keeps a JWT-SVID (`spiffe://teleport.pfenerty.dev/devbox/agent`) in `/run/devbox-agent/creds`, readable by agent alone. gcloud exchanges it through workload identity federation (`modules/gcp/agent-identity`) |
 | GitHub | not yet | a GitHub App (lab-m1i) |
-| Anthropic | the Console's `agents` workspace | Claude Code's `apiKeyHelper` (`devbox-agent-anthropic-key`) reads that workspace's API key from Secret Manager as `devbox-agent@`. Usage is billed and logged there, apart from yours |
+| Anthropic | you (default), or the Console's `agents` workspace | See below |
 
 As agent, gcloud and the Google SDKs pick the identity up from
 `/etc/profile.d/devbox-agent-gcp.sh`. Nothing long-lived is on the box: the
 JWT lasts an hour, and tbot renews it. tbot's own identity, in
 `/var/lib/devbox-agent-tbot`, is root's alone.
 
-The key itself is added by hand, so it never reaches Terraform state.
-Rotating it is the same command; Claude Code picks the new one up within 5
-minutes:
+### Claude Code for agent
+
+`agent_claude_auth` picks how agent's Claude Code authenticates. Either way
+the credential is in Secret Manager, readable only as `devbox-agent@`
+(`devbox-agent-secret NAME`), and never in your home or Terraform state.
+
+| `agent_claude_auth` | Credential | Usage |
+|---|---|---|
+| `subscription` (default) | A `claude setup-token` token, in `agent-claude-oauth-token`. agent's login shells export it as `CLAUDE_CODE_OAUTH_TOKEN`, cached for an hour in `/run/user/2001` | Counts against your plan's limits, and is yours at Anthropic |
+| `api_key` | The Console `agents` workspace's API key, in `agent-anthropic-api-key`, through Claude Code's `apiKeyHelper` | Billed and logged in that workspace, apart from you; needs API credits |
+
+Add or rotate a value from your own terminal:
 
 ```sh
+claude setup-token        # on the Mac; copy the token it prints
+pbpaste | gcloud secrets versions add agent-claude-oauth-token --project pfenerty-cloudlab --data-file=-
 pbpaste | gcloud secrets versions add agent-anthropic-api-key --project pfenerty-cloudlab --data-file=-
 ```
+
+A new subscription token reaches new agent shells within an hour (or at once
+on a new VM). A new API key reaches Claude Code within 5 minutes.
 
 After changing the Teleport half, apply it with
 `tofu output -raw workspace_teleport_agent_resources | tctl create -f`.

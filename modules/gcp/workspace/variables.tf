@@ -111,9 +111,21 @@ variable "agent_identity" {
     jwt_audience      = string
     jwt_path          = string
     credential_config = string
-    # The Secret Manager secret with the agents' Claude API key. null: agent's
-    # Claude Code gets no key helper, and logs in by hand instead.
-    anthropic_api_key_secret = optional(string)
+    # Secret Manager secrets with agent's Claude credentials: the Console
+    # agents workspace's API key, and a `claude setup-token` token for your
+    # subscription. agent_claude_auth picks the one in use.
+    anthropic_api_key_secret  = optional(string)
+    claude_oauth_token_secret = optional(string)
   })
   description = "The coding agents' identity, from modules/gcp/agent-identity: tbot on the VM gets the agent user JWTs for this SPIFFE path and audience, and its Google credential configuration reads them."
+}
+
+variable "agent_claude_auth" {
+  type        = string
+  default     = "subscription"
+  description = "How the agent user's Claude Code authenticates. subscription: your Claude plan, through a `claude setup-token` token (agent_identity.claude_oauth_token_secret); its usage counts against your plan and is yours at Anthropic. api_key: the Anthropic Console agents workspace's API key (agent_identity.anthropic_api_key_secret), billed and logged apart from you."
+  validation {
+    condition     = contains(["subscription", "api_key"], var.agent_claude_auth)
+    error_message = "agent_claude_auth must be subscription or api_key."
+  }
 }

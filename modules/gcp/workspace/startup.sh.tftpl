@@ -332,32 +332,52 @@ REXDROPIN
   fi
 fi
 
-# agent's Claude Code takes its API key from a helper, not a login: the key
-# from the Anthropic Console's agents workspace, which only devbox-agent@ can
-# read from Secret Manager. Usage lands in that workspace, apart from yours,
-# and the key is revoked on its own. Claude Code reruns the helper every 5
-# minutes, so a rotated key is picked up without a restart.
-%{ if anthropic_api_key_secret != "" ~}
-cat > /usr/local/bin/devbox-agent-anthropic-key <<'KEYHELPER'
+# agent reads its secrets with its own federated identity (devbox-agent@);
+# nobody else can, since the JWT behind it is agent's alone.
+cat > /usr/local/bin/devbox-agent-secret <<'SECRET'
 #!/bin/bash
-# Print the agents' Claude API key (Claude Code's apiKeyHelper, as agent).
+# devbox-agent-secret NAME: print the latest version of agent's secret NAME.
 set -euo pipefail
 export CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=/etc/devbox/agent-gcp-credentials.json
 exec /snap/bin/gcloud secrets versions access latest --quiet \
-  --secret=${anthropic_api_key_secret} --project=${project_id}
-KEYHELPER
-chmod 0755 /usr/local/bin/devbox-agent-anthropic-key
+  --secret="$1" --project=${project_id}
+SECRET
+chmod 0755 /usr/local/bin/devbox-agent-secret
+rm -f /usr/local/bin/devbox-agent-anthropic-key
+
+# How agent's Claude Code authenticates (var.agent_claude_auth):
+#   subscription: your Claude plan, through a `claude setup-token` token in
+#     Secret Manager. agent's login shells export it as
+#     CLAUDE_CODE_OAUTH_TOKEN, cached in agent's /run/user for an hour.
+#   api_key: the Console's agents workspace key, through apiKeyHelper. Claude
+#     Code prefers apiKeyHelper to the OAuth token, so it's set only here.
+%{ if claude_auth == "subscription" ~}
+cat > /etc/profile.d/devbox-agent-claude.sh <<'PROFILE'
+if [ "$(id -u)" = 2001 ] && [ -z "$${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -d /run/user/2001 ]; then
+  _t=/run/user/2001/claude-oauth-token
+  if [ ! -s "$_t" ] || [ -n "$(find "$_t" -mmin +60 2>/dev/null)" ]; then
+    (umask 077; /usr/local/bin/devbox-agent-secret ${claude_oauth_token_secret} > "$_t.new" 2>/dev/null &&
+      mv "$_t.new" "$_t") || rm -f "$_t.new"
+  fi
+  [ -s "$_t" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$_t")"
+  unset _t
+fi
+PROFILE
+helper_filter='del(.apiKeyHelper)'
+%{ else ~}
+rm -f /etc/profile.d/devbox-agent-claude.sh
+helper_filter='.apiKeyHelper = "/usr/local/bin/devbox-agent-secret ${anthropic_api_key_secret}"'
+%{ endif ~}
 if [ -x /home/agent/.local/bin/claude ]; then
-  runuser -u agent -- bash -c '
+  runuser -u agent -- env FILTER="$helper_filter" bash -c '
     set -e
     f=~/.claude/settings.json
     mkdir -p ~/.claude
     [ -s "$f" ] || echo "{}" > "$f"
-    jq ".apiKeyHelper = \"/usr/local/bin/devbox-agent-anthropic-key\"" "$f" > "$f.new"
+    jq "$FILTER" "$f" > "$f.new"
     mv "$f.new" "$f"
   '
 fi
-%{ endif ~}
 
 # Login shells find ~/.local/bin (Ubuntu's ~/.profile adds it only if it
 # existed at login), and tsh sessions get it too. A shell from sudo -i (as in
