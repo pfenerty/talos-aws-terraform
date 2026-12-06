@@ -55,6 +55,10 @@ pre-commit run --all-files   # tflint, terraform-docs, checkov (see CONTRIBUTING
 Generated `BEGIN_TF_DOCS` tables are regenerated with terraform-docs, never
 edited by hand.
 
+Packer (for `modules/workspace/image`) is not in the Flox env: it's
+BSL-licensed, so Nix builds it from source, which takes a long time and a lot of
+disk. Install it separately (e.g. Homebrew).
+
 ## Issue tracking
 
 Beads (`bd`, prefix `lab`) syncs through Dolt over git (`refs/dolt/data`).
