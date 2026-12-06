@@ -50,6 +50,10 @@ worker.yaml
 control-plane.yaml
 karpenter-worker.yaml
 
+# Partial backend settings for examples/teleport. They name the state bucket,
+# which carries the account ID.
+examples/teleport/backend.hcl
+
 .DS_Store
 .tokensave
 
