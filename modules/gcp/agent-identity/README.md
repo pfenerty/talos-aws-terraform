@@ -22,7 +22,11 @@ gcloud / SDK as agent --JWT--> Google STS (this pool trusts Teleport's issuer)
 - A credential configuration (output `credential_config`), which the
   workspace writes to `/etc/devbox/agent-gcp-credentials.json` and points
   gcloud and the SDKs at. It isn't secret.
-- STS, IAM and IAM Credentials enabled on the project.
+- Secret Manager secrets only the agent can read (`var.secrets`; by default
+  `agent-anthropic-api-key`). Terraform creates the containers and the grant.
+  You add each value with `gcloud secrets versions add`, so values never touch
+  state.
+- STS, IAM, IAM Credentials and Secret Manager enabled on the project.
 
 The Teleport half lives in `modules/gcp/workspace`: the bot, its role, the
 workload identity and the bot's GCP join token

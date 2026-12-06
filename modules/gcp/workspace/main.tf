@@ -119,6 +119,7 @@ resource "google_compute_instance_template" "this" {
       })
       project_id                  = var.project_id
       agent_gcp_credential_config = var.agent_identity.credential_config
+      anthropic_api_key_secret    = coalesce(var.agent_identity.anthropic_api_key_secret, "")
       tbot_config = templatefile("${path.module}/tbot.yaml.tftpl", {
         proxy_addr        = var.teleport_proxy_addr
         token_name        = local.agent_token_name
