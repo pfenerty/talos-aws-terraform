@@ -111,6 +111,9 @@ variable "agent_identity" {
     jwt_audience      = string
     jwt_path          = string
     credential_config = string
+    # The Secret Manager secret with the agents' Claude API key. null: agent's
+    # Claude Code gets no key helper, and logs in by hand instead.
+    anthropic_api_key_secret = optional(string)
   })
   description = "The coding agents' identity, from modules/gcp/agent-identity: tbot on the VM gets the agent user JWTs for this SPIFFE path and audience, and its Google credential configuration reads them."
 }

@@ -85,3 +85,39 @@ locals {
     }
   })
 }
+
+# Secrets only agents may read: the containers, here; the values, never.
+# Each value is added by hand (gcloud secrets versions add ... --data-file=-),
+# so it never reaches Terraform state. devbox-agent@ reads each one through
+# its federated identity; nothing else is granted access here.
+resource "google_project_service" "secretmanager" {
+  project            = var.project_id
+  service            = "secretmanager.googleapis.com"
+  disable_on_destroy = false
+}
+
+resource "google_secret_manager_secret" "agent" {
+  for_each = var.secrets
+
+  project   = var.project_id
+  secret_id = each.key
+  labels    = { purpose = "devbox-agent" }
+  annotations = {
+    description = each.value
+  }
+
+  replication {
+    auto {}
+  }
+
+  depends_on = [google_project_service.secretmanager]
+}
+
+resource "google_secret_manager_secret_iam_member" "agent" {
+  for_each = google_secret_manager_secret.agent
+
+  project   = var.project_id
+  secret_id = each.value.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = google_service_account.agent.member
+}

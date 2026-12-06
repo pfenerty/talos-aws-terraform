@@ -32,3 +32,13 @@ output "credential_config" {
   description = "The agent's Google credential configuration (JSON). Not a secret."
   value       = local.credential_config
 }
+
+output "secret_ids" {
+  description = "Secrets the agent can read. Each needs its value added by hand."
+  value       = { for k, s in google_secret_manager_secret.agent : k => s.secret_id }
+}
+
+output "anthropic_api_key_secret" {
+  description = "The secret holding the agents' Claude API key, or null if it isn't one of var.secrets."
+  value       = try(google_secret_manager_secret.agent["agent-anthropic-api-key"].secret_id, null)
+}
