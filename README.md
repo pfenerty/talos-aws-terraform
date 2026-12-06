@@ -54,6 +54,7 @@ cluster and Terraform cannot generate those dynamically.
 |--------|--------------|
 | [`modules/cluster`](modules/cluster) | VPC, load balancer, security groups, autoscaling groups, Talos machine configuration and bootstrap. Needs `aws`, `talos` and `local`, all configurable up front. Produces a cluster whose API server answers and whose nodes are still `NotReady`. |
 | [`modules/bootstrap`](modules/bootstrap) | Cilium, the health gate, Flux, the cluster's OIDC identity provider, and the AWS resources the Flux repository consumes. Needs `kubernetes`, `helm` and `flux`, which can only be configured from the cluster module's outputs. |
+| [`modules/teleport`](modules/teleport) | A self-hosted Teleport server on one EC2 instance, with its state in DynamoDB and S3. Standalone: not called by the root module, because one server serves every cluster and outlives them. See [Teleport](#teleport). |
 
 The split is not stylistic. It is where the provider dependency actually
 falls, and keeping it explicit is what lets the cluster half be reused.
@@ -516,7 +517,11 @@ kubernetes_api_allowed_cidr = "203.0.113.4/32"
 
 For named users, short-lived credentials and an audit log instead of
 everyone sharing the admin kubeconfig, put the Kubernetes API behind a
-self-hosted Teleport cluster (18.1.5 or later):
+self-hosted Teleport cluster (18.1.5 or later).
+[`modules/teleport`](modules/teleport) builds one: a single EC2 instance with
+its state in DynamoDB and S3, applied separately, from
+[`examples/teleport`](examples/teleport), because one server serves every
+cluster. Its `proxy_addr` output is what a cluster takes:
 
 ```hcl
 teleport = {

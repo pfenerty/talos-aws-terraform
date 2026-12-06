@@ -1,0 +1,30 @@
+#!/bin/bash
+# First boot of the Teleport server. Runs once: any change to this script or
+# to the config replaces the instance.
+set -euo pipefail
+
+# The Elastic IP is associated after the instance launches, and until then
+# there is no route out. Retry rather than race it.
+retry() {
+  local attempt
+  for attempt in $(seq 1 60); do
+    if "$@"; then
+      return 0
+    fi
+    echo "attempt $attempt of: $* failed, retrying" >&2
+    sleep 10
+  done
+  return 1
+}
+
+# Teleport's signed package repository, pinned to the major version; the
+# package itself is pinned exactly.
+retry curl -fsSL -o /etc/yum.repos.d/teleport.repo \
+  "https://yum.releases.teleport.dev/amzn/2023/Teleport/$(uname -m)/stable/v${major_version}/teleport.repo"
+retry dnf install -y "teleport-${version}"
+
+cat > /etc/teleport.yaml <<'TELEPORT_CONFIG'
+${config}
+TELEPORT_CONFIG
+
+systemctl enable --now teleport

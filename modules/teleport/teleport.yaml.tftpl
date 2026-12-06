@@ -1,0 +1,37 @@
+version: v3
+teleport:
+  data_dir: /var/lib/teleport
+  log:
+    output: stderr
+    severity: INFO
+    format:
+      output: text
+  storage:
+    type: dynamodb
+    region: ${region}
+    table_name: ${backend_table}
+    audit_events_uri:
+      - dynamodb://${events_table}?region=${region}
+    audit_sessions_uri: s3://${sessions_bucket}/records?region=${region}
+    retention_period: ${retention_period}
+    billing_mode: pay_per_request
+    continuous_backups: true
+    auto_scaling: false
+auth_service:
+  enabled: true
+  cluster_name: ${domain}
+  proxy_listener_mode: multiplex
+  authentication:
+    type: local
+    second_factors: ["webauthn", "otp"]
+    webauthn:
+      rp_id: ${domain}
+proxy_service:
+  enabled: true
+  web_listen_addr: 0.0.0.0:443
+  public_addr: ${domain}:443
+  acme:
+    enabled: true
+    email: ${acme_email}
+ssh_service:
+  enabled: false
