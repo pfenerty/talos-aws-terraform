@@ -381,7 +381,8 @@ machine config needs no escaping.
 The post-install extras are written against
 [pfenerty/talos-aws-gitops](https://github.com/pfenerty/talos-aws-gitops) and
 publish what it reads - the `cilium-config`, `karpenter-config`,
-`karpenter-vars` and `aws-load-balancer-controller-config` secrets, the
+`karpenter-vars`, `aws-load-balancer-controller-config` and
+`teleport-agent-config` secrets, the
 `cloud-controller-manager-aws-config`, `ebs-csi-driver-aws-config`,
 `karpenter-aws-config`, `aws-load-balancer-controller-aws-config` and
 `cluster-versions` ConfigMaps, and `aws-loadbalancer-config`. Fork it, or
@@ -510,6 +511,41 @@ themselves, below Kubernetes. Set both to your own address:
 talos_api_allowed_cidr      = "203.0.113.4/32"
 kubernetes_api_allowed_cidr = "203.0.113.4/32"
 ```
+
+### Teleport
+
+For named users, short-lived credentials and an audit log instead of
+everyone sharing the admin kubeconfig, put the Kubernetes API behind a
+self-hosted Teleport cluster (18.1.5 or later):
+
+```hcl
+teleport = {
+  enabled    = true
+  proxy_addr = "teleport.example.com:443"
+}
+```
+
+The Teleport Kubernetes agent is a component in the Flux bootstrap
+repository. It dials out to the proxy, so it opens no inbound port. It joins
+with Teleport's Kubernetes OIDC join method: it presents its own service
+account token, and Teleport verifies the token against the OIDC issuer the
+cluster already publishes for IRSA (see [Cluster identity](#cluster-identity)).
+No join secret exists to leak. Create the join token once, after the apply:
+
+```sh
+terraform output -raw teleport_provision_token | tctl create -f
+tsh kube login <project_name>
+```
+
+[`modules/bootstrap`](modules/bootstrap#teleport-access) covers how the join
+is verified and how Teleport roles map to RBAC.
+
+This does not close either CIDR by itself. Terraform reaches the Kubernetes
+API directly through its `kubernetes`, `helm` and `flux` providers, and the
+Talos API directly to apply machine config, and the first apply has to,
+because the agent does not exist yet. Narrowing both CIDRs to wherever
+Terraform runs is still the next step. The Talos API is not behind Teleport
+at all.
 
 ## Cost
 
@@ -717,6 +753,7 @@ No resources.
 | region | AWS region the cluster runs in. This selects the Talos AMI and is handed to Karpenter; it does not configure the AWS provider, which is the caller's to set. | `string` | n/a | yes |
 | talos\_api\_allowed\_cidr | CIDR allowed to reach the Talos API on port 50000. The default is open to the internet, which is what makes `terraform apply` work from anywhere but is the wrong setting for anything you care about: the Talos API administers the machines themselves. Narrow it to your own address. | `string` | `"0.0.0.0/0"` | no |
 | talos\_version | Talos Linux version | `string` | `"v1.14.1"` | no |
+| teleport | Access to the Kubernetes API through a self-hosted Teleport cluster (18.1.5 or later), off by default. Publishes the teleport-agent-config secret for the Teleport Kubernetes agent in the Flux bootstrap repository, and the teleport\_provision\_token output to create on the Teleport cluster with `tctl create`. The agent joins with the Kubernetes OIDC join method, against the OIDC issuer this module already publishes for IRSA, so it holds no join secret. `proxy_addr` is the proxy's `host:port`; `cluster_name` defaults to its host, and `token_name` to `<project_name>-kube-agent`. Requires Flux. | <pre>object({<br/>    enabled      = optional(bool, false)<br/>    proxy_addr   = optional(string, "")<br/>    cluster_name = optional(string, "")<br/>    token_name   = optional(string, "")<br/>  })</pre> | `{}` | no |
 | vpc\_cidr | IPv4 CIDR block for the VPC. Subnets are carved out of it with a /8 offset per Availability Zone, so it needs to be large enough for one /24 per zone. | `string` | `"172.31.0.0/16"` | no |
 | worker\_node\_architecture | CPU architecture for worker nodes, selecting the Talos AMI. Must match worker\_node\_instance\_type. Also published to Karpenter, which pins its NodePool's kubernetes.io/arch to it, so this decides the architecture of every node the cluster ever provisions - not just the baseline group. | `string` | `"amd64"` | no |
 | worker\_node\_instance\_type | AWS EC2 instance type for the baseline worker nodes. Graviton families (t4g, m7g, c7g) are materially cheaper than their x86 equivalents; pair them with worker\_node\_architecture = "arm64", and check that every image the cluster runs has an arm64 variant first. | `string` | `"t3.medium"` | no |
@@ -737,6 +774,7 @@ No resources.
 | load\_balancer\_dns | DNS name of the network load balancer in front of the control plane. |
 | subnet\_ids | Subnets the cluster runs in, ordered by Availability Zone. |
 | talosconfig | Talos client configuration. Contains cluster credentials. |
+| teleport\_provision\_token | Teleport join token for this cluster's Kubernetes agent, as YAML for `tctl create -f`. Null unless teleport is enabled. |
 | vpc\_id | ID of the VPC the cluster runs in. |
 | worker\_ami\_id | AMI the worker nodes boot from, and the one Karpenter launches with. |
 <!-- END_TF_DOCS -->

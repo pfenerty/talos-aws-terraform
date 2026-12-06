@@ -122,10 +122,24 @@ module "talos_cluster" {
     enabled = true
   }
 
+  # Kubernetes access through a self-hosted Teleport cluster, for the agent in
+  # talos-aws-gitops's infrastructure layer. After the apply, create the join
+  # token it publishes on the Teleport cluster:
+  #   terraform output -raw teleport_provision_token | tctl create -f
+  #
+  # teleport = {
+  #   enabled    = true
+  #   proxy_addr = "teleport.example.com:443"
+  # }
+
   post_install = {
     flux   = var.flux
     extras = var.extras
   }
+}
+
+output "teleport_provision_token" {
+  value = module.talos_cluster.teleport_provision_token
 }
 
 output "cluster_endpoint" {

@@ -155,6 +155,17 @@ variable "karpenter" {
   description = "Karpenter provisioning policy, published into the karpenter-config secret for the NodePool in the Flux bootstrap repository to read. `capacity_types` is the set of EC2 purchase options the NodePool may provision; allowing spot is the single largest lever on the cost of elastic capacity, and is safe here because this module creates the interruption queue Karpenter drains reclaimed nodes from. Drop to [\"on-demand\"] for workloads that cannot absorb a two-minute interruption notice."
 }
 
+variable "teleport" {
+  type = object({
+    enabled      = optional(bool, false)
+    proxy_addr   = optional(string, "")
+    cluster_name = optional(string, "")
+    token_name   = optional(string, "")
+  })
+  default     = {}
+  description = "Access to the Kubernetes API through a self-hosted Teleport cluster (18.1.5 or later), off by default. Publishes the teleport-agent-config secret for the Teleport Kubernetes agent in the Flux bootstrap repository, and the teleport_provision_token output to create on the Teleport cluster with `tctl create`. The agent joins with the Kubernetes OIDC join method, against the OIDC issuer this module already publishes for IRSA, so it holds no join secret. `proxy_addr` is the proxy's `host:port`; `cluster_name` defaults to its host, and `token_name` to `<project_name>-kube-agent`. Requires Flux."
+}
+
 # renovate: datasource=github-releases depName=siderolabs/talos
 variable "talos_version" {
   type        = string

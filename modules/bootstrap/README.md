@@ -86,6 +86,7 @@ publishes the values that repository reads:
 | `karpenter-aws-config` ConfigMap | `kube-system` | `extras.karpenter`. The same three variables. |
 | `aws-load-balancer-controller-config` secret | `flux-system` | `extras.load_balancer_controller`. `cluster-name`, `region` and `vpc-id`, for the chart's `clusterName`, `region` and `vpcId` through `valuesFrom`. |
 | `aws-load-balancer-controller-aws-config` ConfigMap | `kube-system` | `extras.load_balancer_controller`. A shared AWS config file under the key `config`, as for the cloud controller manager: mount it and point `AWS_CONFIG_FILE` at it. The chart's `serviceAccount.name` must be `aws-load-balancer-controller`, which the role's trust policy names. |
+| `teleport-agent-config` secret | `flux-system` | `teleport.enabled`. `proxy-addr`, `teleport-cluster-name`, `kube-cluster-name` and `token-name`, for the Teleport agent chart's `proxyAddr`, `teleportClusterName`, `kubeClusterName` and `joinParams.tokenName` through `valuesFrom`. The chart must run as the service account `teleport-kube-agent` in the namespace `teleport-agent`, which the join token names. |
 | `aws-loadbalancer-config` secret | `flux-system` | Flux enabled. Nothing in the bootstrap repository reads it today. |
 
 None of these carries an AWS credential. Each component assumes a role with a
@@ -100,6 +101,35 @@ Flux syncs `clusters/<project_name>`, and `flux_bootstrap_git` writes only
 are committed to that directory beforehand, which is why the path is the
 project name rather than something generated: a path that is not known until
 after the apply cannot be populated before it.
+
+## Teleport access
+
+`teleport.enabled` publishes what the Teleport Kubernetes agent in the Flux
+bootstrap repository needs to join a self-hosted Teleport cluster, and the
+`teleport_provision_token` output: the join token to create on that cluster.
+
+The agent joins with Teleport's Kubernetes OIDC join method, which needs
+Teleport 18.1.5 or later on the auth service. The chart mounts a projected
+service account token whose audience is the Teleport cluster's name. The
+auth service checks the token's signature against the cluster's OIDC
+discovery documents, which the `oidc` submodule already publishes to S3 for
+IRSA, and checks its subject against the token's allow rule,
+`teleport-agent:teleport-kube-agent`. So nothing secret changes hands. There
+is no static join token to leak or rotate, no AWS role, and a token from any
+other service account is refused.
+
+The token has to exist before the agent can join. Until it does, the agent
+retries and the HelmRelease stays unready:
+
+```sh
+terraform output -raw teleport_provision_token | tctl create -f
+```
+
+The agent's ClusterRole lets it impersonate any user or group. That is how it
+proxies requests, so what a person can actually do in the cluster is set by the
+`kubernetes_groups` and `kubernetes_users` of their Teleport role, mapped to
+RBAC in the cluster. Mapping a role to `system:masters` hands out the
+equivalent of the admin kubeconfig.
 
 `flux.patch.yaml` patches every Flux Deployment to tolerate
 `node.cloudprovider.kubernetes.io/uninitialized`. This is load-bearing: with
@@ -151,6 +181,7 @@ Flux. Remove the patch and every Flux pod stays Pending forever.
 | [kubernetes_config_map_v1.cluster_versions](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/config_map_v1) | resource |
 | [kubernetes_secret_v1.aws_lb_config](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/secret_v1) | resource |
 | [kubernetes_secret_v1.cilium_config](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/secret_v1) | resource |
+| [kubernetes_secret_v1.teleport_agent_config](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/secret_v1) | resource |
 | [aws_caller_identity.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
 | [http_http.api_ready](https://registry.terraform.io/providers/hashicorp/http/latest/docs/data-sources/http) | data source |
 | [talos_cluster_health.this](https://registry.terraform.io/providers/siderolabs/talos/latest/docs/data-sources/cluster_health) | data source |
@@ -168,6 +199,7 @@ Flux. Remove the patch and every Flux pod stays Pending forever.
 | karpenter | Karpenter provisioning policy, published into the karpenter-config secret<br/>for the NodePool in the Flux bootstrap repository to read.<br/><br/>`capacity_types` is the list of EC2 purchase options the NodePool may<br/>provision, in no particular order - Karpenter's own price-capacity-optimized<br/>strategy decides between them, and listing spot first does not prefer it.<br/>The default allows both, which is what makes elastic capacity cost a<br/>fraction of the baseline; drop to ["on-demand"] for workloads that cannot<br/>absorb a two-minute interruption notice.<br/><br/>Spot is safe to allow here by construction: this module creates the<br/>interruption queue and the EventBridge rules that feed it, so Karpenter<br/>sees the reclamation notice and drains the node rather than losing it.<br/><br/>This only sets what Terraform publishes. The NodePool has to read it -<br/>see "Node autoscaling" in the README for the valuesFrom entry. | <pre>object({<br/>    capacity_types = optional(list(string), ["spot", "on-demand"])<br/>  })</pre> | `{}` | no |
 | kubelet\_csr\_approver\_enabled | Install the kubelet serving certificate approver. Set it to the cluster's hardening.kubelet\_serving\_certificates: that setting makes the kubelets request serving certificates from the cluster CA, and without an approver those requests stay pending and kubectl logs, exec, port-forward and metrics-server stop working. | `bool` | `false` | no |
 | kubelet\_csr\_approver\_version | kubelet-csr-approver chart version installed when kubelet\_csr\_approver\_enabled is set. Changing it affects new clusters only: this module stops reconciling the release after creating it, so Flux can adopt it. | `string` | `"1.2.16"` | no |
+| teleport | Access to the Kubernetes API through a self-hosted Teleport cluster. Off<br/>by default.<br/><br/>When enabled, this module publishes the teleport-agent-config secret for<br/>the Teleport Kubernetes agent in the Flux bootstrap repository, and the<br/>teleport\_provision\_token output: the join token to create on the<br/>Teleport cluster with `tctl create`. The agent joins with the Kubernetes<br/>OIDC join method, so it holds no join secret. It presents its own service<br/>account token, and Teleport verifies that token against the OIDC<br/>discovery documents this module already publishes for IRSA. That method<br/>needs Teleport 18.1.5 or later on the auth service.<br/><br/>`proxy_addr` is the Teleport proxy's public `host:port`, for example<br/>`teleport.example.com:443`. `cluster_name` is the Teleport cluster's<br/>name, which is the audience the agent's token is minted for, and defaults<br/>to the proxy's host. `token_name` defaults to `<project_name>-kube-agent`.<br/><br/>Requires Flux, because the agent is installed by it. | <pre>object({<br/>    enabled      = optional(bool, false)<br/>    proxy_addr   = optional(string, "")<br/>    cluster_name = optional(string, "")<br/>    token_name   = optional(string, "")<br/>  })</pre> | `{}` | no |
 
 ## Outputs
 
@@ -175,4 +207,5 @@ Flux. Remove the patch and every Flux pod stays Pending forever.
 |------|-------------|
 | cluster\_healthy | Set once the cluster has reported healthy. Depend on this to order work after the cluster is usable. |
 | flux\_path | Path inside the Flux bootstrap repository this cluster syncs from. |
+| teleport\_provision\_token | Teleport join token for this cluster's Kubernetes agent, as YAML for `tctl create`. Null unless teleport is enabled. It admits only the agent's service account, verified against the cluster's public OIDC issuer, so it carries no secret. |
 <!-- END_TF_DOCS -->

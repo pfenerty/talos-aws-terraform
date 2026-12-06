@@ -48,6 +48,7 @@ module "bootstrap" {
   extras = var.post_install.extras
 
   karpenter = var.karpenter
+  teleport  = var.teleport
 
   cilium_bootstrap_version = var.cilium_bootstrap_version
   hubble_ca_validity_hours = var.hubble_ca_validity_hours
