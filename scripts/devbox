@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# The Mac side of the cloud dev workspace (modules/gcp/workspace).
+#
+#   devbox up        create the VM from the latest template (or keep a running one)
+#   devbox down      delete the VM; the data disk stays
+#   devbox status    the VM, its data disk and its Teleport node
+#   devbox ssh [..]  tsh ssh dev@devbox, passing any extra arguments
+#   devbox snapshot  take an on-demand snapshot of the data disk
+#
+# Needs gcloud (logged in) and tsh (tsh login --proxy=...). Settings come from
+# the environment, with this lab's values as defaults.
+set -euo pipefail
+
+PROJECT="${DEVBOX_PROJECT:-pfenerty-cloudlab}"
+ZONE="${DEVBOX_ZONE:-us-central1-a}"
+NAME="${DEVBOX_NAME:-devbox}"
+LOGIN="${DEVBOX_LOGIN:-dev}"
+
+gc() { gcloud --project "$PROJECT" --quiet "$@"; }
+
+state() {
+  gc compute instances describe "$NAME" --zone "$ZONE" --format='value(status)' 2>/dev/null || true
+}
+
+latest_template() {
+  gc compute instance-templates list \
+    --filter="name ~ ^$NAME-[0-9]+$" \
+    --sort-by=~creationTimestamp --limit=1 --format='value(name)'
+}
+
+node_online() {
+  tsh ls --format=json "kind=persistent" 2>/dev/null |
+    jq -e --arg n "$NAME" 'map(select(.spec.hostname == $n)) | length > 0' >/dev/null
+}
+
+up() {
+  local s
+  s="$(state)"
+  case "$s" in
+    RUNNING)
+      echo "$NAME is already running."
+      ;;
+    "")
+      ;;
+    *)
+      # Powered off by the idle check or a spot preemption. Replace it rather
+      # than restart it, so every session starts from the current template.
+      echo "$NAME is $s; replacing it with a fresh VM."
+      gc compute instances delete "$NAME" --zone "$ZONE" --keep-disks=data >/dev/null
+      s=""
+      ;;
+  esac
+
+  if [ -z "$s" ]; then
+    local template
+    template="$(latest_template)"
+    [ -n "$template" ] || { echo "no instance template named $NAME-<timestamp>; apply the workspace first" >&2; exit 1; }
+    echo "Creating $NAME from $template..."
+    gc compute instances create "$NAME" --zone "$ZONE" \
+      --source-instance-template="projects/$PROJECT/global/instanceTemplates/$template" >/dev/null
+  fi
+
+  # Probe with a real session, not the node list: the node's identity is on
+  # the data disk, so the previous VM's record can still be listed while the
+  # new one boots.
+  echo -n "Waiting for $NAME to accept Teleport sessions"
+  for _ in $(seq 1 90); do
+    if tsh ssh "$LOGIN@$NAME" true >/dev/null 2>&1; then
+      echo " ready."
+      echo "Connect: devbox ssh   (or tsh ssh $LOGIN@$NAME)"
+      return 0
+    fi
+    echo -n "."
+    sleep 10
+  done
+  echo
+  echo "$NAME hasn't joined Teleport after 15 minutes. Check its boot log:" >&2
+  echo "  gcloud compute instances get-serial-port-output $NAME --zone $ZONE --project $PROJECT" >&2
+  exit 1
+}
+
+down() {
+  if [ -z "$(state)" ]; then
+    echo "$NAME doesn't exist."
+    return 0
+  fi
+  echo "Deleting $NAME (the data disk stays)..."
+  gc compute instances delete "$NAME" --zone "$ZONE" --keep-disks=data >/dev/null
+  echo "Done."
+}
+
+status() {
+  echo "VM:        ${NAME} $(state || true)"
+  echo "Template:  $(latest_template)"
+  gc compute disks describe "$NAME-data" --zone "$ZONE" \
+    --format='value(format("Data disk: {0} {1} GB, attached to: {2}", name, sizeGb, users.basename().list()))'
+  if node_online; then echo "Teleport:  online"; else echo "Teleport:  not joined"; fi
+}
+
+snapshot() {
+  local snap="$NAME-data-manual-$(date +%Y%m%d-%H%M%S)"
+  gc compute disks snapshot "$NAME-data" --zone "$ZONE" --snapshot-names="$snap" >/dev/null
+  echo "Snapshot $snap created."
+}
+
+cmd="${1:-status}"
+shift || true
+case "$cmd" in
+  up) up ;;
+  down) down ;;
+  status) status ;;
+  ssh) exec tsh ssh "$@" "$LOGIN@$NAME" ;;
+  snapshot) snapshot ;;
+  *) sed -n '2,12p' "$0" >&2; exit 2 ;;
+esac

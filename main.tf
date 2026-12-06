@@ -44,3 +44,15 @@ module "teleport" {
   acme_email = var.acme_email
   labels     = local.labels
 }
+
+# The cloud dev workspace: a spot Arm VM created on demand by scripts/devbox,
+# reached only through Teleport, with a persistent data disk.
+module "workspace" {
+  source = "./modules/gcp/workspace"
+
+  project_id          = local.project_id
+  region              = local.region
+  zone                = local.zone
+  teleport_proxy_addr = module.teleport.proxy_addr
+  labels              = local.labels
+}

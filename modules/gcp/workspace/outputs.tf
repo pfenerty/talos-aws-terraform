@@ -1,0 +1,29 @@
+output "teleport_join_token" {
+  description = "The Teleport GCP join token resource for this VM, as YAML. Apply it once with `tctl create -f`. Not a secret."
+  value       = local.teleport_join_token
+}
+
+output "instance_template" {
+  description = "The instance template scripts/devbox creates the VM from."
+  value       = google_compute_instance_template.this.name
+}
+
+output "zone" {
+  description = "The VM's zone."
+  value       = local.zone
+}
+
+output "name" {
+  description = "The VM's name and Teleport node name."
+  value       = var.name
+}
+
+output "data_disk" {
+  description = "The persistent data disk."
+  value       = google_compute_disk.data.name
+}
+
+output "service_account_email" {
+  description = "The VM's service account, which the Teleport join token admits."
+  value       = google_service_account.this.email
+}
