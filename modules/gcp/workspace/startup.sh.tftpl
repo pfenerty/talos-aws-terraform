@@ -1,0 +1,153 @@
+#!/bin/bash
+# Boot script of the dev workspace. It runs on every boot of a fresh VM (each
+# `devbox up` creates a new one), so every step is idempotent, and everything
+# worth keeping is on the data disk at /data.
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+# --- Data disk --------------------------------------------------------------
+data_dev=/dev/disk/by-id/google-data
+for _ in $(seq 1 30); do [ -e "$data_dev" ] && break; sleep 2; done
+# Format only a blank disk: never one that holds a filesystem already.
+if ! blkid "$data_dev" >/dev/null 2>&1; then
+  mkfs.ext4 -m 0 -L devbox-data "$data_dev"
+fi
+mkdir -p /data
+mountpoint -q /data || mount -o discard,defaults "$data_dev" /data
+mkdir -p /data/home /data/docker /data/teleport
+
+bind() { mkdir -p "$2"; mountpoint -q "$2" || mount --bind "$1" "$2"; }
+bind /data/home /home
+
+# /nix stays on the boot disk. Flox's installer refuses an existing store, and
+# its cleanup then empties /nix, so a persistent one can't survive a reinstall.
+# Packages re-download on each new VM; the workspace image (when it exists)
+# can pre-load them.
+
+# --- The dev user -----------------------------------------------------------
+# A fixed UID, so files on the data disk keep their owner across VMs.
+getent group docker >/dev/null || groupadd --system docker
+if ! id dev >/dev/null 2>&1; then
+  useradd --uid 2000 --create-home --home-dir /home/dev --shell /bin/bash \
+    --groups docker,sudo dev
+fi
+echo 'dev ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-dev
+chmod 0440 /etc/sudoers.d/90-dev
+
+# Teleport and the idle timer come first: if anything later fails, the VM
+# is still reachable and still powers itself off.
+
+# --- Teleport node ----------------------------------------------------------
+if ! dpkg-query -W -f='$${Version}' teleport 2>/dev/null | grep -qx "${teleport_version}"; then
+  . /etc/os-release
+  curl -fsSL --retry 10 --retry-all-errors https://apt.releases.teleport.dev/gpg \
+    -o /usr/share/keyrings/teleport-archive-keyring.asc
+  echo "deb [signed-by=/usr/share/keyrings/teleport-archive-keyring.asc] https://apt.releases.teleport.dev/$${ID} $${VERSION_CODENAME} stable/v${teleport_major_version}" \
+    > /etc/apt/sources.list.d/teleport.list
+  apt-get update
+  apt-get install -y "teleport=${teleport_version}"
+fi
+cat > /etc/teleport.yaml <<'TELEPORT_CONFIG'
+${teleport_config}
+TELEPORT_CONFIG
+mkdir -p /etc/systemd/system/teleport.service.d
+cat > /etc/systemd/system/teleport.service.d/restart.conf <<'UNIT'
+[Unit]
+StartLimitIntervalSec=0
+
+[Service]
+Restart=always
+RestartSec=15
+UNIT
+
+# --- Idle shutdown ----------------------------------------------------------
+# Every 5 minutes. Busy means any of: a login or Teleport session, claude
+# processes that used CPU since the last check, 5-minute load above 0.3, or
+# ~dev/.devbox-keepalive touched in the last 4 hours. After ${idle_minutes}
+# idle minutes in a row, power off; the next `devbox up` makes a fresh VM.
+# A hard cap of ${max_uptime_hours} hours catches a forgotten keepalive.
+cat > /usr/local/sbin/devbox-idle <<'IDLE'
+#!/bin/bash
+set -u
+count_file=/run/devbox-idle.count
+cpu_file=/run/devbox-idle.claude-cpu
+
+uptime_s=$(cut -d. -f1 /proc/uptime)
+if [ "$uptime_s" -gt $((${max_uptime_hours} * 3600)) ]; then
+  logger -t devbox-idle "max uptime reached, powering off"
+  shutdown -h now
+  exit 0
+fi
+
+busy=""
+[ -n "$(who)" ] && busy="login session"
+pgrep -f '/bin/teleport exec$' >/dev/null && busy="teleport session"
+if awk '{ exit !($2 > 0.3) }' /proc/loadavg; then busy="load"; fi
+if [ -n "$(find /home/dev/.devbox-keepalive -mmin -240 2>/dev/null)" ]; then busy="keepalive"; fi
+
+# Cumulative CPU seconds of every claude process, compared with last time.
+cpu=$(ps -C claude -o times= 2>/dev/null | awk '{ s += $1 } END { print s + 0 }')
+last=$(cat "$cpu_file" 2>/dev/null || echo 0)
+echo "$cpu" > "$cpu_file"
+[ "$cpu" -gt $((last + 2)) ] && busy="claude"
+
+if [ -n "$busy" ]; then
+  echo 0 > "$count_file"
+  exit 0
+fi
+n=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$count_file"
+logger -t devbox-idle "idle check $n"
+if [ $((n * 5)) -ge ${idle_minutes} ]; then
+  logger -t devbox-idle "idle for ${idle_minutes} minutes, powering off"
+  shutdown -h now
+fi
+IDLE
+chmod 0755 /usr/local/sbin/devbox-idle
+
+cat > /etc/systemd/system/devbox-idle.service <<'UNIT'
+[Unit]
+Description=Power off the dev workspace when idle
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/devbox-idle
+UNIT
+cat > /etc/systemd/system/devbox-idle.timer <<'UNIT'
+[Unit]
+Description=Check whether the dev workspace is idle
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now devbox-idle.timer
+systemctl enable teleport
+systemctl restart teleport
+
+# --- Docker -----------------------------------------------------------------
+# Rootful and privileged-capable: Talos-in-Docker dev clusters need both, and
+# br_netfilter for Kubernetes networking.
+echo br_netfilter > /etc/modules-load.d/br_netfilter.conf
+modprobe br_netfilter
+mkdir -p /etc/docker
+echo '{"data-root": "/data/docker"}' > /etc/docker/daemon.json
+if ! command -v docker >/dev/null; then
+  apt-get update
+  apt-get install -y docker.io docker-compose-v2 docker-buildx git curl jq zsh
+fi
+systemctl enable --now docker
+
+# --- Flox -------------------------------------------------------------------
+# /nix is on the data disk, so the store survives; only the daemon and its
+# config are reinstalled.
+if ! command -v flox >/dev/null; then
+  curl -fsSL --retry 10 --retry-all-errors -o /tmp/flox.deb \
+    "https://downloads.flox.dev/by-env/stable/deb/flox.$(uname -m)-linux.deb"
+  apt-get install -y /tmp/flox.deb
+fi

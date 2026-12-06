@@ -30,7 +30,7 @@ apply and show the plan. Applies change real infrastructure.
 
 | Path | What |
 |------|------|
-| `main.tf` (root) | The live lab, on Google Cloud: currently `module.teleport` (`modules/gcp/teleport`) |
+| `main.tf` (root) | The live lab, on Google Cloud: `module.teleport` and `module.workspace` |
 | `modules/talos-cluster` | Convenience wrapper: one cluster plus its bootstrap in one apply |
 | `modules/cluster` | VPC, LB, ASGs, Talos machine config + bootstrap (`aws`, `talos`, `local`) |
 | `modules/bootstrap` | Cilium, health gate, Flux, OIDC/IRSA, Karpenter AWS side (`kubernetes`, `helm`, `flux`) |
@@ -38,6 +38,8 @@ apply and show the plan. Applies change real infrastructure.
 | `modules/runner` | Fargate OpenTofu runner for `private_api` clusters, its image (`image/`), and the state bucket |
 | `modules/teleport` | Standalone self-hosted Teleport server (AWS) |
 | `modules/gcp/teleport` | The same on Google Cloud. `modules/gcp/` holds the GCP side of the migration |
+| `modules/gcp/workspace` | The cloud dev workspace (template, data disk, Teleport GCP join) |
+| `scripts/devbox` | Mac side of the workspace: up, down, status, ssh, snapshot |
 | `scripts/remote.sh` | Laptop side of the runner: upload, run-task, follow logs, ECS Exec shell |
 | `examples/` | Each module on its own, with local, gitignored state and tfvars |
 | `docs/hardening.md` | STIG/CIS accounting |
