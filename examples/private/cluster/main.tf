@@ -104,7 +104,7 @@ provider "flux" {
 }
 
 module "talos_cluster" {
-  source = "../../../"
+  source = "../../../modules/talos-cluster"
 
   project_name = var.project_name
   region       = var.region

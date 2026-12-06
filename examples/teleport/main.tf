@@ -10,12 +10,6 @@ terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.65" }
   }
-
-  # The server outlives every cluster, so its state shouldn't live on a laptop.
-  # A backend block can't take variables: put bucket, key and region in a
-  # backend.hcl beside this file (gitignored) and run
-  # `tofu init -backend-config=backend.hcl`.
-  backend "s3" {}
 }
 
 variable "region" {
