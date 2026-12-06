@@ -1,0 +1,23 @@
+#!/bin/bash
+# Boot script of the Teleport server. A change to it, or to the config,
+# replaces the VM. It runs on every boot, so each step is idempotent.
+set -euo pipefail
+
+if ! dpkg-query -W -f='$${Version}' teleport 2>/dev/null | grep -qx "${version}"; then
+  # Teleport's signed package repository, pinned to the major version; the
+  # package itself is pinned exactly.
+  . /etc/os-release
+  curl -fsSL --retry 10 --retry-all-errors https://apt.releases.teleport.dev/gpg \
+    -o /usr/share/keyrings/teleport-archive-keyring.asc
+  echo "deb [signed-by=/usr/share/keyrings/teleport-archive-keyring.asc] https://apt.releases.teleport.dev/$${ID} $${VERSION_CODENAME} stable/v${major_version}" \
+    > /etc/apt/sources.list.d/teleport.list
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y "teleport=${version}"
+fi
+
+cat > /etc/teleport.yaml <<'TELEPORT_CONFIG'
+${config}
+TELEPORT_CONFIG
+
+systemctl enable teleport
+systemctl restart teleport

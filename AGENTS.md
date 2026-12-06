@@ -1,6 +1,7 @@
 # Agent instructions: cloudlab-iac
 
-Infrastructure as code for an AWS cloud lab (formerly talos-aws-terraform).
+Infrastructure as code for a cloud lab (formerly talos-aws-terraform), moving
+from AWS to Google Cloud: Teleport and the dev workspace first, clusters later.
 Reusable OpenTofu modules under `modules/`, and the **live environment** at
 the repository root. README.md gives the overview. Each module's README
 explains its design: `modules/talos-cluster/README.md` covers clusters
@@ -20,7 +21,7 @@ other repos and how changes propagate between them.
 ## The live environment
 
 `main.tf`, `variables.tf`, `outputs.tf` and `versions.tf` at the root are what
-actually runs in the account. They only call modules. State is in S3, through
+actually runs in the account. They only call modules. State is in Cloud Storage (`pfenerty-cloudlab-tfstate`), through
 a gitignored `backend.hcl`, and account-specific secrets go in a gitignored
 `terraform.tfvars`. Never commit either: the repo is public. Plan before every
 apply and show the plan. Applies change real infrastructure.
@@ -29,13 +30,14 @@ apply and show the plan. Applies change real infrastructure.
 
 | Path | What |
 |------|------|
-| `main.tf` (root) | The live lab: currently `module.teleport` |
+| `main.tf` (root) | The live lab, on Google Cloud: currently `module.teleport` (`modules/gcp/teleport`) |
 | `modules/talos-cluster` | Convenience wrapper: one cluster plus its bootstrap in one apply |
 | `modules/cluster` | VPC, LB, ASGs, Talos machine config + bootstrap (`aws`, `talos`, `local`) |
 | `modules/bootstrap` | Cilium, health gate, Flux, OIDC/IRSA, Karpenter AWS side (`kubernetes`, `helm`, `flux`) |
 | `modules/network` | VPC and public subnets; called by `modules/cluster` unless it is given `network` |
 | `modules/runner` | Fargate OpenTofu runner for `private_api` clusters, its image (`image/`), and the state bucket |
-| `modules/teleport` | Standalone self-hosted Teleport server |
+| `modules/teleport` | Standalone self-hosted Teleport server (AWS) |
+| `modules/gcp/teleport` | The same on Google Cloud. `modules/gcp/` holds the GCP side of the migration |
 | `scripts/remote.sh` | Laptop side of the runner: upload, run-task, follow logs, ECS Exec shell |
 | `examples/` | Each module on its own, with local, gitignored state and tfvars |
 | `docs/hardening.md` | STIG/CIS accounting |
