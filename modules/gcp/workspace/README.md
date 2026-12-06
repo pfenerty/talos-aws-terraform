@@ -76,14 +76,49 @@ the same server and the same sessions. Rex only lets in the Tailscale user who
 owns the device.
 
 The server runs all the time, rather than only when a connection arrives, so
-the tailnet device is online as soon as the VM boots. Its override and its
-tailnet login are under `~dev`, on the data disk, so a new VM comes back as
-the same device. On a fresh data disk the boot script writes the override,
-and `scripts/devbox tailnet` shows the link to sign it in, once.
+the tailnet device is online as soon as the VM boots. Its tailnet login is
+under `~dev`, on the data disk, but Rex keys its state by machine ID, and each
+VM has a new one: a new VM would start over with no login. Since only one VM
+uses the disk at a time, the server drops the previous machine's claim
+(`machine-owner`) each time it starts and takes the state over, the
+documented way to reclaim it. So you sign in once per data disk:
+`scripts/devbox tailnet` shows the link.
 
 Sessions over Tailscale don't pass through Teleport, so they aren't in
 Teleport's session recordings. A connected Rex app counts as activity for the
 idle power-off.
+
+## Agents run as `agent`, not `dev`
+
+Coding agents get their own Linux user, so they can't read or use anything
+you log in to on the box: gh, gcloud, claude, tsh, the forwarded ssh-agent.
+
+| | `dev` (you) | `agent` |
+|---|---|---|
+| UID | 2000 | 2001 |
+| sudo | yes | no |
+| Docker | yes (rootful, privileged) | no |
+| The other's home | `sudo` | no (`/home/*` are 0750) |
+| GCE metadata server (the VM's Google identity) | yes | no: refused by a firewall rule for UID 2001 |
+| Teleport node identity (`/data/teleport`) | `sudo` | no (root only) |
+| dev's Rex server | yes | no (its socket is dev's alone) |
+
+Start an agent session from a Rex pane, or any dev shell:
+
+```sh
+devbox-agent claude        # Claude Code as agent, in /home/agent
+devbox-agent               # a login shell as agent
+```
+
+`devbox-agent` is `sudo -u agent` with a fresh environment: nothing of yours
+carries over but the terminal settings. agent's home is on the data disk, and
+the boot script installs Claude Code for it there.
+
+The metadata block matters: that token is the VM's own identity, the one
+Teleport trusts to join the node. It's a systemd unit
+(`devbox-agent-firewall`), ordered before agent's user services, so it's in
+place on every boot. Agents get their own identities for Google Cloud, GitHub
+and Anthropic separately (lab-359, lab-m1i).
 
 ## Joining Teleport
 
