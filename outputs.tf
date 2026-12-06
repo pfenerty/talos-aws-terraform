@@ -22,3 +22,13 @@ output "workspace_instance_template" {
   description = "The template scripts/devbox creates the dev workspace VM from."
   value       = module.workspace.instance_template
 }
+
+output "workspace_teleport_agent_resources" {
+  description = "The coding agents' Teleport role, bot, workload identity and bot join token. Apply after every change: tofu output -raw workspace_teleport_agent_resources | tctl create -f"
+  value       = module.workspace.teleport_agent_resources
+}
+
+output "agent_service_account" {
+  description = "The coding agents' Google service account."
+  value       = module.agent_identity.service_account_email
+}

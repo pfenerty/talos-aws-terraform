@@ -117,6 +117,15 @@ resource "google_compute_instance_template" "this" {
         proxy_addr = var.teleport_proxy_addr
         token_name = local.join_token_name
       })
+      project_id                  = var.project_id
+      agent_gcp_credential_config = var.agent_identity.credential_config
+      tbot_config = templatefile("${path.module}/tbot.yaml.tftpl", {
+        proxy_addr        = var.teleport_proxy_addr
+        token_name        = local.agent_token_name
+        workload_identity = local.agent_name
+        jwt_audience      = var.agent_identity.jwt_audience
+        jwt_dir           = dirname(var.agent_identity.jwt_path)
+      })
     })
   }
 

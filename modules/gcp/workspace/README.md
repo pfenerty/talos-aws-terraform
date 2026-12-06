@@ -117,8 +117,24 @@ the boot script installs Claude Code for it there.
 The metadata block matters: that token is the VM's own identity, the one
 Teleport trusts to join the node. It's a systemd unit
 (`devbox-agent-firewall`), ordered before agent's user services, so it's in
-place on every boot. Agents get their own identities for Google Cloud, GitHub
-and Anthropic separately (lab-359, lab-m1i).
+place on every boot.
+
+### agent's own identities
+
+| Service | agent is | How |
+|---|---|---|
+| Teleport | bot `devbox-agent` | tbot (root) joins with the VM's GCP identity. Its role can only fetch its workload identity: no logins, nodes or clusters |
+| Google Cloud | `devbox-agent@` | tbot keeps a JWT-SVID (`spiffe://teleport.pfenerty.dev/devbox/agent`) in `/run/devbox-agent/creds`, readable by agent alone. gcloud exchanges it through workload identity federation (`modules/gcp/agent-identity`) |
+| GitHub | not yet | a GitHub App (lab-m1i) |
+| Anthropic | not yet | an API key from an `agents` workspace |
+
+As agent, gcloud and the Google SDKs pick the identity up from
+`/etc/profile.d/devbox-agent-gcp.sh`. Nothing long-lived is on the box: the
+JWT lasts an hour, and tbot renews it. tbot's own identity, in
+`/var/lib/devbox-agent-tbot`, is root's alone.
+
+After changing the Teleport half, apply it with
+`tofu output -raw workspace_teleport_agent_resources | tctl create -f`.
 
 ## Joining Teleport
 

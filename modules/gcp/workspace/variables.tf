@@ -104,3 +104,13 @@ variable "labels" {
   default     = {}
   description = "Labels applied to every resource here that takes them."
 }
+
+variable "agent_identity" {
+  type = object({
+    spiffe_path       = string
+    jwt_audience      = string
+    jwt_path          = string
+    credential_config = string
+  })
+  description = "The coding agents' identity, from modules/gcp/agent-identity: tbot on the VM gets the agent user JWTs for this SPIFFE path and audience, and its Google credential configuration reads them."
+}

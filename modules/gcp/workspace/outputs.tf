@@ -27,3 +27,8 @@ output "service_account_email" {
   description = "The VM's service account, which the Teleport join token admits."
   value       = google_service_account.this.email
 }
+
+output "teleport_agent_resources" {
+  description = "The agent's Teleport role, bot, workload identity and bot join token, as YAML. Apply with `tctl create -f`. Not secret."
+  value       = local.teleport_agent_resources
+}
