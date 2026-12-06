@@ -9,7 +9,7 @@ Without pre-commit:
 
 ```sh
 terraform fmt -recursive
-terraform init -backend=false
+terraform init -backend=false   # in each module and example; the root needs backend.hcl
 terraform validate
 tflint --recursive --minimum-failure-severity=warning
 checkov -d . --config-file .checkov.yaml --framework terraform
@@ -33,8 +33,8 @@ as those are.
 * Directories are kebab-case (`cloud-infra`, `csr-approver`); outputs live in
   `outputs.tf`, and provider requirements in `versions.tf`.
 * No module declares a `provider` block. Provider *requirements* go in every
-  module that uses one; provider *configuration* belongs to the caller, and
-  `examples/full` is where it lives. A module carrying a provider block cannot
+  module that uses one; provider *configuration* belongs to the caller: the root `main.tf` (the
+  live environment) and the examples. A module carrying a provider block cannot
   be used with `count`, `for_each` or `depends_on`.
 * Provider versions are `~>` ranges, not exact pins. These constraints are
   intersected with every other module in a consumer's configuration, so an

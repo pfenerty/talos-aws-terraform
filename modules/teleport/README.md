@@ -5,9 +5,11 @@ auth service and the proxy together, behind an Elastic IP, on port 443 only.
 Clusters built by this repository join it with `teleport.enabled`, and their
 Kubernetes APIs are then reached through it.
 
-It is standalone, not part of the root module: one Teleport server serves every
-cluster and has to outlive all of them. [`examples/teleport`](../../examples/teleport)
-is a working call with its own provider configuration and state.
+It is standalone, not part of `modules/talos-cluster`: one Teleport server
+serves every cluster and has to outlive all of them. The live lab calls it from
+the repository root ([`main.tf`](../../main.tf)).
+[`examples/teleport`](../../examples/teleport) is a minimal call with its own
+provider configuration and state.
 
 ## What it builds
 

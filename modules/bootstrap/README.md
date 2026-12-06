@@ -56,7 +56,7 @@ Consequences:
 
 ## Kubelet CSR approver ownership
 
-When `kubelet_csr_approver_enabled` is set - the root module ties it to
+When `kubelet_csr_approver_enabled` is set - modules/talos-cluster ties it to
 `hardening.kubelet_serving_certificates` - the `csr-approver` submodule installs
 `kubelet-csr-approver` after Cilium. It follows the same model as Cilium: a
 release named `kube-system-kubelet-csr-approver` in `kube-system`, created once
