@@ -155,3 +155,28 @@ if ! command -v flox >/dev/null; then
     "https://downloads.flox.dev/by-env/stable/deb/flox.$(uname -m)-linux.deb"
   apt-get install -y /tmp/flox.deb
 fi
+
+# --- dev's own tools: Claude Code and Rex -----------------------------------
+# Installed as dev into ~/.local, which is on the data disk. So they install
+# once per data disk, and later boots skip them. Both keep themselves current
+# from there: Claude Code updates itself, and `devbox` reruns Rex's installer
+# when asked. Last in this script, because a failure here mustn't cost the VM
+# its Teleport node or its idle timer.
+as_dev() { runuser -l dev -c "$1"; }
+
+if [ ! -x /home/dev/.local/bin/claude ]; then
+  as_dev 'curl -fsSL --retry 10 --retry-all-errors https://claude.ai/install.sh | bash'
+fi
+
+# Rex for dev only (--user): ~/.local/bin/rex. Then `rex server install` sets
+# up dev's Rex service, which lingering (above) starts at boot. Its units are
+# in ~/.config, also on the data disk, so they survive.
+if [ ! -x /home/dev/.local/bin/rex ]; then
+  as_dev 'curl -fsSL --retry 10 --retry-all-errors https://pkgs.superlogical.com/rex/install.sh | sh -s -- --user'
+fi
+
+# dev's login shell finds ~/.local/bin (Ubuntu's ~/.profile adds it only if
+# it existed at login), and tsh sessions get it too.
+cat > /etc/profile.d/devbox-local-bin.sh <<'PROFILE'
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac
+PROFILE
