@@ -28,6 +28,26 @@ variable "additional_tags" {
   description = "Extra tags applied to every resource this module creates, on top of the cluster, ManagedBy and Project tags."
 }
 
+variable "private_api" {
+  type        = bool
+  default     = false
+  description = "Keep both APIs off the internet. The Kubernetes API load balancer becomes internal, the Kubernetes and Talos API rules admit only the VPC's own CIDR (talos_api_allowed_cidr and kubernetes_api_allowed_cidr are ignored), and Terraform addresses nodes' Talos APIs by private IP. Terraform then has to run inside the VPC: see modules/runner, and pass network so the runner can exist before the cluster. People reach the cluster through Teleport. Set it when the cluster is created: changing it replaces the load balancer, and its DNS name is the cluster endpoint in every machine config."
+}
+
+variable "network" {
+  type = object({
+    vpc_id     = string
+    subnet_ids = list(string)
+  })
+  default     = null
+  description = "An existing VPC and public subnets to build the cluster in, instead of creating them. Create them with modules/network, which tags the subnets for this cluster; otherwise each subnet must carry `kubernetes.io/cluster/<project_name>` = `owned` or `shared`, and `karpenter.sh/discovery` = `<project_name>` for Karpenter. The subnets need a route to the internet: nodes take public addresses for egress. availability_zones and vpc_cidr are ignored when this is set. Needed when the cluster is applied from inside its own VPC, because the runner doing that has to exist first."
+
+  validation {
+    condition     = var.network == null || length(try(var.network.subnet_ids, [])) > 0
+    error_message = "network.subnet_ids must name at least one subnet."
+  }
+}
+
 variable "availability_zones" {
   description = "Availability Zones to create subnets in. Null means every zone the region currently reports, which is convenient but means the subnet layout changes if AWS adds a zone; pin it for anything long-lived. The availability_zones output reports what was used. Pinning it is also the single cheapest change here: the load balancer places a node, and a chargeable public IPv4 address, in every subnet it spans, so an unpinned six-zone region bills four addresses a three-zone cluster would not. See \"Cost\" in the README."
   type        = list(string)

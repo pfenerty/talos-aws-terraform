@@ -10,7 +10,7 @@
 # answer to that is always no.
 resource "talos_machine_bootstrap" "talos_bootstrap" {
   client_configuration = var.client_configuration
-  endpoint             = var.public_ip
+  endpoint             = var.endpoint
   node                 = var.private_ip
 
   lifecycle {
@@ -23,7 +23,7 @@ resource "talos_machine_bootstrap" "talos_bootstrap" {
 # certificate and churns every provider configured from it.
 resource "talos_cluster_kubeconfig" "kubeconfig" {
   client_configuration = var.client_configuration
-  endpoint             = var.public_ip
+  endpoint             = var.endpoint
   node                 = var.private_ip
 
   lifecycle {

@@ -6,13 +6,13 @@
 | Name | Version |
 |------|---------|
 | terraform | >= 1.9 |
-| aws | 6.65.0 |
+| aws | ~> 6.65 |
 
 ## Providers
 
 | Name | Version |
 |------|---------|
-| aws | 6.65.0 |
+| aws | ~> 6.65 |
 
 ## Modules
 

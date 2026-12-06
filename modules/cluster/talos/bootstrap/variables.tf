@@ -8,9 +8,9 @@ variable "client_configuration" {
   description = "Talos client certificates produced by the config module."
 }
 
-variable "public_ip" {
+variable "endpoint" {
   type        = string
-  description = "Public IP of a control plane node, used as the Talos API endpoint."
+  description = "Address the Talos API of a control plane node is reached at: its public IP, or its private IP when the cluster's APIs are private."
 }
 
 variable "private_ip" {

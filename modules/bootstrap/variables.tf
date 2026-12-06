@@ -14,7 +14,9 @@ variable "cluster" {
       client_certificate = string
       client_key         = string
     })
-    control_plane_public_ips        = list(string)
+    # Control plane addresses Terraform reaches the Talos API at: public, or
+    # private when the cluster's APIs are private.
+    talos_endpoints                 = list(string)
     control_plane_private_ips       = list(string)
     worker_private_ips              = list(string)
     node_count                      = number

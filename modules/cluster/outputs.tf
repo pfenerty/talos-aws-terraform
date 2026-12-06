@@ -103,7 +103,7 @@ output "bootstrap_inputs" {
     cluster_endpoint                = "https://${module.networking.load_balancer_dns}:443"
     load_balancer_dns               = module.networking.load_balancer_dns
     client_configuration            = module.talos_config.client_configuration
-    control_plane_public_ips        = local.control_plane_public_ips
+    talos_endpoints                 = local.talos_endpoints
     control_plane_private_ips       = local.control_plane_private_ips
     worker_private_ips              = local.worker_private_ips
     node_count                      = var.control_plane_nodes + var.worker_nodes_min
@@ -123,7 +123,7 @@ output "bootstrap_inputs" {
     # instance metadata service.
     vpc_id    = module.networking.vpc_id
     subnet_id = module.networking.public_subnets[0]
-    vpc_cidr  = var.vpc_cidr
+    vpc_cidr  = module.networking.vpc_cidr
 
     # Admin credentials, for reading the API server's OIDC discovery
     # documents over mutual TLS.

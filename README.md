@@ -55,6 +55,8 @@ cluster and Terraform cannot generate those dynamically.
 | [`modules/cluster`](modules/cluster) | VPC, load balancer, security groups, autoscaling groups, Talos machine configuration and bootstrap. Needs `aws`, `talos` and `local`, all configurable up front. Produces a cluster whose API server answers and whose nodes are still `NotReady`. |
 | [`modules/bootstrap`](modules/bootstrap) | Cilium, the health gate, Flux, the cluster's OIDC identity provider, and the AWS resources the Flux repository consumes. Needs `kubernetes`, `helm` and `flux`, which can only be configured from the cluster module's outputs. |
 | [`modules/teleport`](modules/teleport) | A self-hosted Teleport server on one EC2 instance, with its state in DynamoDB and S3. Standalone: not called by the root module, because one server serves every cluster and outlives them. See [Teleport](#teleport). |
+| [`modules/network`](modules/network) | The VPC and public subnets. `modules/cluster` calls it unless given `network`. Call it yourself when something has to exist in the VPC before the cluster does. |
+| [`modules/runner`](modules/runner) | A Fargate task that runs OpenTofu inside the cluster's VPC, for clusters whose APIs are private, plus the bucket that holds their state. Standalone, like Teleport. See [Private APIs](#private-apis). |
 
 The split is not stylistic. It is where the provider dependency actually
 falls, and keeping it explicit is what lets the cluster half be reused.
@@ -548,9 +550,38 @@ is verified and how Teleport roles map to RBAC.
 This does not close either CIDR by itself. Terraform reaches the Kubernetes
 API directly through its `kubernetes`, `helm` and `flux` providers, and the
 Talos API directly to apply machine config, and the first apply has to,
-because the agent does not exist yet. Narrowing both CIDRs to wherever
-Terraform runs is still the next step. The Talos API is not behind Teleport
-at all.
+because the agent does not exist yet. The Talos API is not behind Teleport
+at all. [Private APIs](#private-apis) takes both off the internet.
+
+### Private APIs
+
+`private_api = true` takes both APIs off the internet. The Kubernetes API load
+balancer becomes internal, both API rules admit only the VPC's CIDR, and
+Terraform addresses the Talos APIs by private IP. People reach Kubernetes
+through Teleport. Terraform runs inside the VPC, in
+[`modules/runner`](modules/runner): a Fargate task started for each plan or
+apply by [`scripts/remote.sh`](scripts/remote.sh), with no inbound access and
+nothing running between applies.
+
+The runner has to exist before the cluster, so it can't live in a VPC the
+cluster creates. Build the network first with
+[`modules/network`](modules/network), and pass it in:
+
+```hcl
+network = {
+  vpc_id     = "vpc-..."
+  subnet_ids = ["subnet-...", "subnet-...", "subnet-..."]
+}
+private_api = true
+```
+
+[`examples/private`](examples/private) has both stages. Set `private_api` when
+the cluster is created: changing it replaces the load balancer, whose DNS name
+is the endpoint in every machine config.
+
+For the Talos API, which Teleport doesn't cover, and for the cluster when
+Teleport is down, `remote.sh shell` opens a shell inside the VPC over ECS
+Exec, with `talosctl` and `kubectl`.
 
 ## Cost
 
@@ -565,7 +596,7 @@ What remains, in rough order of how much of it there usually is:
 | --- | --- | --- |
 | EC2 instances | instance-hour | `*_node_instance_type`, `control_plane_nodes`, `worker_nodes_min`, and whatever Karpenter provisions |
 | gp3 root volumes | GiB-month | `control_plane_root_volume_size`, `worker_root_volume_size` |
-| Public IPv4 addresses | address-hour | one per node, plus one per Availability Zone the load balancer spans |
+| Public IPv4 addresses | address-hour | one per node, plus one per Availability Zone the load balancer spans (none with `private_api`, whose load balancer is internal) |
 | Network load balancer | hour, plus NLCU-hour | fixed |
 | Internet egress | GiB | workload |
 | Inter-AZ transfer | GiB, both directions | `enable_cross_zone_load_balancing`, and pod placement |
@@ -680,6 +711,10 @@ terraform {
 The bucket has to exist first, with versioning on. Migrate with
 `terraform init -migrate-state`.
 
+A cluster applied through [`modules/runner`](modules/runner) must have a
+remote backend, because the runner keeps nothing between tasks. Its bucket is
+made for that. See [State](modules/runner#state) there.
+
 ## Development
 
 ```sh
@@ -752,8 +787,10 @@ No resources.
 | kubernetes\_talos\_api\_access | Lets service accounts in the named Kubernetes namespaces obtain Talos API<br/>credentials carrying the named roles. Off by default.<br/><br/>This is how an in-cluster upgrade controller - tuppr, in the Flux bootstrap<br/>repository - calls the Talos upgrade API on each node, which is what makes<br/>a Talos version bump a change to a manifest rather than a fleet<br/>replacement or a run of `talosctl` by hand.<br/><br/>It is deliberately not part of `hardening`, because it is the opposite of<br/>hardening. `os:admin` is root on the machine as far as Talos is concerned:<br/>a pod holding it can read the machine config, certificate keys included,<br/>and replace it. That is a real widening of the cluster's trust boundary,<br/>and docs/hardening.md sets out what it buys and what it costs.<br/><br/>A namespace is the only granularity Talos offers here - there is no<br/>service account or pod selector - so the namespace named must hold<br/>nothing but the controller, and it must match the controller's release<br/>namespace exactly or every upgrade fails at the first node. The default<br/>is a dedicated `tuppr-system` rather than the conventional<br/>`system-upgrade`, which other operators also install into. | <pre>object({<br/>    enabled    = optional(bool, false)<br/>    roles      = optional(list(string), ["os:admin"])<br/>    namespaces = optional(list(string), ["tuppr-system"])<br/>  })</pre> | `{}` | no |
 | kubernetes\_version | Kubernetes version | `string` | `"1.37.0"` | no |
 | machine\_config\_updates | How a machine config change reaches nodes that are already running. The<br/>machine config is launch template user data, which Talos reads once at<br/>first boot, so on its own it only ever reaches a node by replacing it.<br/><br/>`apply_to_running_nodes` applies the rendered config to the existing<br/>control plane and baseline worker nodes over the Talos API, which is what<br/>`talosctl apply-config` does, so a config edit reconfigures the cluster<br/>rather than rebuilding it. User data is still what a newly launched node<br/>reads, so nodes the autoscaling groups or Karpenter bring up later come<br/>up configured without anything to run by hand.<br/><br/>`apply_mode` is how Talos applies it. The default dry-runs the change and<br/>stages it for the next boot if it would need a reboot, applying it<br/>immediately otherwise - which is what keeps a config edit from rebooting<br/>every control plane node at once, since Terraform has no way to serialise<br/>that. `auto` reboots where Talos says a reboot is required.<br/><br/>`instance_refresh` rolls both autoscaling groups whenever their launch<br/>template changes, which is the old behaviour and the only way an AMI<br/>change reaches existing nodes. Off by default: with it on, a one-line<br/>config edit replaces every node in the cluster. | <pre>object({<br/>    apply_to_running_nodes = optional(bool, true)<br/>    apply_mode             = optional(string, "staged_if_needing_reboot")<br/>    instance_refresh       = optional(bool, false)<br/>  })</pre> | `{}` | no |
+| network | An existing VPC and public subnets to build the cluster in, instead of creating them. Create them with modules/network, which tags the subnets for this cluster; otherwise each subnet must carry `kubernetes.io/cluster/<project_name>` = `owned` or `shared`, and `karpenter.sh/discovery` = `<project_name>` for Karpenter. The subnets need a route to the internet: nodes take public addresses for egress. availability\_zones and vpc\_cidr are ignored when this is set. Needed when the cluster is applied from inside its own VPC, because the runner doing that has to exist first. | <pre>object({<br/>    vpc_id     = string<br/>    subnet_ids = list(string)<br/>  })</pre> | `null` | no |
 | pod\_cidr | Pod subnet CIDR. Set on the Talos machine config and reused as Cilium's strict-mode egress CIDR so the two cannot drift apart. | `string` | `"10.244.0.0/16"` | no |
 | post\_install | What to install once the cluster is up. Flux bootstraps from the git repository described here; the extras are Terraform-managed AWS resources that the Flux bootstrap repository consumes, so they require Flux. Cilium is not listed: it is not optional, because the cluster cannot reach a healthy state without a CNI. | <pre>object({<br/>    flux = object({<br/>      enabled    = bool<br/>      git_url    = string<br/>      git_branch = string<br/>      ssh_key    = string<br/>    })<br/>    extras = object({<br/>      ebs                      = bool<br/>      karpenter                = bool<br/>      load_balancer_controller = optional(bool, false)<br/>    })<br/>  })</pre> | <pre>{<br/>  "extras": {<br/>    "ebs": false,<br/>    "karpenter": false,<br/>    "load_balancer_controller": false<br/>  },<br/>  "flux": {<br/>    "enabled": false,<br/>    "git_branch": "",<br/>    "git_url": "",<br/>    "ssh_key": ""<br/>  }<br/>}</pre> | no |
+| private\_api | Keep both APIs off the internet. The Kubernetes API load balancer becomes internal, the Kubernetes and Talos API rules admit only the VPC's own CIDR (talos\_api\_allowed\_cidr and kubernetes\_api\_allowed\_cidr are ignored), and Terraform addresses nodes' Talos APIs by private IP. Terraform then has to run inside the VPC: see modules/runner, and pass network so the runner can exist before the cluster. People reach the cluster through Teleport. Set it when the cluster is created: changing it replaces the load balancer, and its DNS name is the cluster endpoint in every machine config. | `bool` | `false` | no |
 | project\_name | Project name. Used as the prefix for every AWS resource name, as the Talos cluster name, and verbatim as the load balancer and target group name - which is what the constraints below come from. Required: every name this module creates derives from it, and several of them are account-global. | `string` | n/a | yes |
 | region | AWS region the cluster runs in. This selects the Talos AMI and is handed to Karpenter; it does not configure the AWS provider, which is the caller's to set. | `string` | n/a | yes |
 | talos\_api\_allowed\_cidr | CIDR allowed to reach the Talos API on port 50000. The default is open to the internet, which is what makes `terraform apply` work from anywhere but is the wrong setting for anything you care about: the Talos API administers the machines themselves. Narrow it to your own address. | `string` | `"0.0.0.0/0"` | no |

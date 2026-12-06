@@ -13,6 +13,8 @@ module "cluster" {
 
   availability_zones          = var.availability_zones
   vpc_cidr                    = var.vpc_cidr
+  network                     = var.network
+  private_api                 = var.private_api
   talos_api_allowed_cidr      = var.talos_api_allowed_cidr
   kubernetes_api_allowed_cidr = var.kubernetes_api_allowed_cidr
 

@@ -19,6 +19,8 @@ module "networking" {
   talos_api_allowed_cidr      = var.talos_api_allowed_cidr
   availability_zones          = var.availability_zones
   vpc_cidr                    = var.vpc_cidr
+  network                     = var.network
+  private_api                 = var.private_api
 
   enable_cross_zone_load_balancing = var.enable_cross_zone_load_balancing
 
@@ -136,6 +138,11 @@ locals {
   control_plane_public_ips  = [for position in local.control_plane_order : local.control_plane.public_ips[position]]
   control_plane_private_ips = [for position in local.control_plane_order : local.control_plane.private_ips[position]]
   worker_private_ips        = [for position in local.worker_order : local.workers.private_ips[position]]
+
+  # Where Terraform reaches each control plane node's Talos API. Public
+  # addresses are the only ones reachable from outside the VPC; with
+  # private_api Terraform runs inside it, and the public rule is closed.
+  talos_endpoints = var.private_api ? local.control_plane_private_ips : local.control_plane_public_ips
 }
 
 # Bootstrap only has to reach one control plane node, and the lowest instance
@@ -143,7 +150,7 @@ locals {
 module "talos_bootstrap" {
   source               = "./talos/bootstrap"
   client_configuration = module.talos_config.client_configuration
-  public_ip            = local.control_plane_public_ips[0]
+  endpoint             = local.talos_endpoints[0]
   private_ip           = local.control_plane_private_ips[0]
   config_output_path   = var.config_output_path
 }
@@ -164,7 +171,7 @@ module "talos_apply_control_plane" {
   machine_configuration = module.talos_config.control_plane_machine_config
   node_count            = var.control_plane_nodes
   nodes                 = local.control_plane_private_ips
-  endpoints             = local.control_plane_public_ips
+  endpoints             = local.talos_endpoints
   apply_mode            = var.machine_config_updates.apply_mode
 
   depends_on = [module.talos_bootstrap]
@@ -182,7 +189,7 @@ module "talos_apply_workers" {
   machine_configuration = module.talos_config.worker_machine_config
   node_count            = var.worker_nodes_min
   nodes                 = local.worker_private_ips
-  endpoints             = [local.control_plane_public_ips[0]]
+  endpoints             = [local.talos_endpoints[0]]
   apply_mode            = var.machine_config_updates.apply_mode
 
   depends_on = [module.talos_bootstrap]
