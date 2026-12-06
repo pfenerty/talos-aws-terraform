@@ -42,3 +42,8 @@ output "anthropic_api_key_secret" {
   description = "The secret holding the agents' Claude API key, or null if it isn't one of var.secrets."
   value       = try(google_secret_manager_secret.agent["agent-anthropic-api-key"].secret_id, null)
 }
+
+output "claude_oauth_token_secret" {
+  description = "The secret holding a `claude setup-token` token for agents, or null if it isn't one of var.secrets."
+  value       = try(google_secret_manager_secret.agent["agent-claude-oauth-token"].secret_id, null)
+}
