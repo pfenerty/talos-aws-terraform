@@ -10,6 +10,12 @@ terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.65" }
   }
+
+  # The server outlives every cluster, so its state shouldn't live on a laptop.
+  # A backend block can't take variables: put bucket, key and region in a
+  # backend.hcl beside this file (gitignored) and run
+  # `tofu init -backend-config=backend.hcl`.
+  backend "s3" {}
 }
 
 variable "region" {
@@ -32,6 +38,12 @@ variable "acme_email" {
   description = "Contact address for the Let's Encrypt account."
 }
 
+variable "availability_zone" {
+  type        = string
+  default     = null
+  description = "Pin the server's zone, so a new zone in the region cannot move the subnet and replace the server."
+}
+
 variable "route53_zone_id" {
   type        = string
   default     = null
@@ -50,8 +62,7 @@ module "teleport" {
   acme_email      = var.acme_email
   route53_zone_id = var.route53_zone_id
 
-  # Pin it, so a new zone in the region cannot move the subnet.
-  # availability_zone = "us-east-2a"
+  availability_zone = var.availability_zone
 }
 
 output "proxy_addr" {
