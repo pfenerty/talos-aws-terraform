@@ -208,6 +208,54 @@ systemctl enable --now devbox-idle.timer
 systemctl enable teleport
 systemctl restart teleport
 
+# --- The agent's identities: tbot --------------------------------------------
+# tbot runs as root (it joins Teleport with the VM's Google identity, which
+# the agent user can't reach) and keeps a short-lived JWT for the agent's
+# workload identity in /run/devbox-agent/creds, readable by agent alone (an
+# ACL). Google exchanges that JWT for the agent's own service account, through
+# the credential configuration below. When tbot stops, so does the access:
+# the runtime directory goes with it.
+cat > /etc/tbot.yaml <<'TBOT_CONFIG'
+${tbot_config}
+TBOT_CONFIG
+mkdir -p /etc/devbox
+cat > /etc/devbox/agent-gcp-credentials.json <<'GCP_CREDENTIALS'
+${agent_gcp_credential_config}
+GCP_CREDENTIALS
+chmod 0644 /etc/devbox/agent-gcp-credentials.json
+
+cat > /etc/systemd/system/devbox-agent-tbot.service <<'UNIT'
+[Unit]
+Description=Teleport Machine ID: short-lived credentials for the agent user
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/bin/tbot start -c /etc/tbot.yaml
+RuntimeDirectory=devbox-agent
+StateDirectory=devbox-agent-tbot
+StateDirectoryMode=0700
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable devbox-agent-tbot
+systemctl restart devbox-agent-tbot
+
+# agent's gcloud and Google SDKs use that identity. gcloud is the snap that
+# Ubuntu's GCE image ships.
+cat > /etc/profile.d/devbox-agent-gcp.sh <<'PROFILE'
+if [ "$(id -u)" = 2001 ]; then
+  export GOOGLE_APPLICATION_CREDENTIALS=/etc/devbox/agent-gcp-credentials.json
+  export CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=/etc/devbox/agent-gcp-credentials.json
+  export CLOUDSDK_CORE_PROJECT=${project_id}
+fi
+PROFILE
+
 # --- Docker -----------------------------------------------------------------
 # Rootful and privileged-capable: Talos-in-Docker dev clusters need both, and
 # br_netfilter for Kubernetes networking.

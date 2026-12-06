@@ -15,6 +15,11 @@ locals {
   # Pinned, so nothing moves zones on an unrelated change.
   zone = "us-central1-a"
 
+  # The Teleport cluster's name. It can never change once the cluster starts:
+  # it's in every certificate the cluster issues, and it's the SPIFFE trust
+  # domain of every workload identity.
+  teleport_cluster_name = "teleport.pfenerty.dev"
+
   labels = {
     environment = "cloudlab"
     managed-by  = "opentofu"
@@ -36,11 +41,10 @@ module "teleport" {
   region     = local.region
   zone       = local.zone
 
-  # The Teleport cluster's name. It can never change once the cluster starts:
-  # it's in every certificate the cluster issues. DNS is on Cloudflare:
+  # DNS is on Cloudflare:
   # DNS-only (grey cloud) A records for this name and *.<name> point at the
   # teleport_public_ip output.
-  domain     = "teleport.pfenerty.dev"
+  domain     = local.teleport_cluster_name
   acme_email = var.acme_email
   labels     = local.labels
 }
@@ -54,5 +58,16 @@ module "workspace" {
   region              = local.region
   zone                = local.zone
   teleport_proxy_addr = module.teleport.proxy_addr
+  agent_identity      = module.agent_identity
   labels              = local.labels
+}
+
+# The coding agents' own Google Cloud identity, with no key: Teleport vouches
+# for the agent user on the workspace (a JWT from tbot), and Google trusts
+# Teleport. Grant agents access through this service account.
+module "agent_identity" {
+  source = "./modules/gcp/agent-identity"
+
+  project_id            = local.project_id
+  teleport_cluster_name = module.teleport.cluster_name
 }

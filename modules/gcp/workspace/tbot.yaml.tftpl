@@ -1,0 +1,20 @@
+version: v2
+proxy_server: ${proxy_addr}
+onboarding:
+  join_method: gcp
+  token: ${token_name}
+# On the boot disk: each new VM joins afresh.
+storage:
+  type: directory
+  path: /var/lib/devbox-agent-tbot
+services:
+  - type: workload-identity-jwt
+    selector:
+      name: ${workload_identity}
+    audiences:
+      - ${jwt_audience}
+    destination:
+      type: directory
+      path: ${jwt_dir}
+      readers:
+        - user: agent
