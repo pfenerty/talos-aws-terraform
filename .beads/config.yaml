@@ -76,7 +76,7 @@ sync:
 # remote: "git+ssh://git@github.com/pfenerty/cloudlab-iac.git"
 export:
     auto: false
-issue-prefix: "talos"
+issue-prefix: "lab"
 # Multi-repo configuration (experimental - bd-307)
 repos:
     primary: "."
