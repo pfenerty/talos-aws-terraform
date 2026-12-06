@@ -11,6 +11,7 @@ awscli2.pkg-path = "awscli2"
 opentofu.pkg-path = "opentofu"
 talosctl.pkg-path = "talosctl"
 kubescape.pkg-path = "kubescape"
+teleport.pkg-path = "teleport"
 # gum.pkg-path = "gum"
 # gum.version = "^0.14.5"
 
