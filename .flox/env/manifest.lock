@@ -24,6 +24,9 @@
       },
       "talosctl": {
         "pkg-path": "talosctl"
+      },
+      "teleport": {
+        "pkg-path": "teleport"
       }
     },
     "hook": {},
@@ -52,6 +55,7 @@
       "unfree": false,
       "version": "2.36.31",
       "outputs_to_install": [
+        "out",
         "out"
       ],
       "outputs": {
@@ -83,6 +87,7 @@
       "unfree": false,
       "version": "2.36.31",
       "outputs_to_install": [
+        "out",
         "out"
       ],
       "outputs": {
@@ -114,6 +119,7 @@
       "unfree": false,
       "version": "2.36.31",
       "outputs_to_install": [
+        "out",
         "out"
       ],
       "outputs": {
@@ -663,6 +669,99 @@
       "system": "x86_64-linux",
       "group": "toplevel",
       "priority": 5
+    },
+    {
+      "attr_path": "teleport",
+      "broken": false,
+      "derivation": "/nix/store/c6xl0cf06fan8xxj21i415l4nrld7m2j-teleport-18.10.0.drv",
+      "description": "Certificate authority and access plane for SSH, Kubernetes, web applications, and databases",
+      "install_id": "teleport",
+      "license": "AGPL-3.0-or-later",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=d4f25a3e562008648d45bcf2d70bcc7422cad84e",
+      "name": "teleport-18.10.0",
+      "pname": "teleport",
+      "rev": "d4f25a3e562008648d45bcf2d70bcc7422cad84e",
+      "rev_count": 1117658,
+      "rev_date": "2026-11-11T08:42:49Z",
+      "scrape_date": "2026-11-13T05:52:02.288850Z",
+      "stabilities": [
+        "unstable",
+        "staging"
+      ],
+      "unfree": false,
+      "version": "18.10.0",
+      "outputs_to_install": [
+        "out"
+      ],
+      "outputs": {
+        "client": "/nix/store/8s120giv0rah8ks1dnrr16c7cxswlwzj-teleport-18.10.0-client",
+        "out": "/nix/store/xfix5nk70b99g59kffr6whak3q3v3w7l-teleport-18.10.0"
+      },
+      "system": "aarch64-darwin",
+      "group": "toplevel",
+      "priority": 5
+    },
+    {
+      "attr_path": "teleport",
+      "broken": false,
+      "derivation": "/nix/store/i8mvm9gm7adz7dsc7qdl3i9vzq0fidi6-teleport-18.10.0.drv",
+      "description": "Certificate authority and access plane for SSH, Kubernetes, web applications, and databases",
+      "install_id": "teleport",
+      "license": "AGPL-3.0-or-later",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=d4f25a3e562008648d45bcf2d70bcc7422cad84e",
+      "name": "teleport-18.10.0",
+      "pname": "teleport",
+      "rev": "d4f25a3e562008648d45bcf2d70bcc7422cad84e",
+      "rev_count": 1117658,
+      "rev_date": "2026-11-11T08:42:49Z",
+      "scrape_date": "2026-11-13T06:21:03.529482Z",
+      "stabilities": [
+        "unstable",
+        "staging"
+      ],
+      "unfree": false,
+      "version": "18.10.0",
+      "outputs_to_install": [
+        "out"
+      ],
+      "outputs": {
+        "client": "/nix/store/qqn71q6dqsa6fijqlnyzmy2g60smv5wa-teleport-18.10.0-client",
+        "out": "/nix/store/cxff6wj117jm32pp3017slyi1i7kd0kx-teleport-18.10.0"
+      },
+      "system": "aarch64-linux",
+      "group": "toplevel",
+      "priority": 5
+    },
+    {
+      "attr_path": "teleport",
+      "broken": false,
+      "derivation": "/nix/store/sc4bs3mra99nrvvmjdw6xsdcbfxg6slp-teleport-18.10.0.drv",
+      "description": "Certificate authority and access plane for SSH, Kubernetes, web applications, and databases",
+      "install_id": "teleport",
+      "license": "AGPL-3.0-or-later",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=d4f25a3e562008648d45bcf2d70bcc7422cad84e",
+      "name": "teleport-18.10.0",
+      "pname": "teleport",
+      "rev": "d4f25a3e562008648d45bcf2d70bcc7422cad84e",
+      "rev_count": 1117658,
+      "rev_date": "2026-11-11T08:42:49Z",
+      "scrape_date": "2026-11-13T06:52:55.692863Z",
+      "stabilities": [
+        "unstable",
+        "staging"
+      ],
+      "unfree": false,
+      "version": "18.10.0",
+      "outputs_to_install": [
+        "out"
+      ],
+      "outputs": {
+        "client": "/nix/store/q1nwjf0sbgsxj5af1hk6q76rndlvghan-teleport-18.10.0-client",
+        "out": "/nix/store/rmw834a4gh2hb5h0qkh74h0vdanarvpi-teleport-18.10.0"
+      },
+      "system": "x86_64-linux",
+      "group": "toplevel",
+      "priority": 5
     }
   ],
   "compose": {
@@ -680,6 +779,9 @@
         },
         "talosctl": {
           "pkg-path": "talosctl"
+        },
+        "teleport": {
+          "pkg-path": "teleport"
         }
       },
       "hook": {},
