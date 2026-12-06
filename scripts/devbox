@@ -18,6 +18,23 @@ LOGIN="${DEVBOX_LOGIN:-dev}"
 
 gc() { gcloud --project "$PROJECT" --quiet "$@"; }
 
+# Fail fast and say why, rather than wait out a loop whose probe can never pass.
+preflight() {
+  local tool missing=()
+  for tool in gcloud tsh jq; do
+    command -v "$tool" >/dev/null || missing+=("$tool")
+  done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    echo "devbox: not on PATH: ${missing[*]}" >&2
+    echo "  tsh comes from this repo's Flox env: run 'flox activate' first, or 'flox activate -- $0 $*'" >&2
+    exit 1
+  fi
+  if ! tsh status >/dev/null 2>&1; then
+    echo "devbox: no valid Teleport login. Run: tsh login --proxy=teleport.pfenerty.dev" >&2
+    exit 1
+  fi
+}
+
 state() {
   gc compute instances describe "$NAME" --zone "$ZONE" --format='value(status)' 2>/dev/null || true
 }
@@ -65,7 +82,7 @@ up() {
   # new one boots.
   echo -n "Waiting for $NAME to accept Teleport sessions"
   for _ in $(seq 1 90); do
-    if tsh ssh "$LOGIN@$NAME" true >/dev/null 2>&1; then
+    if err="$(tsh ssh "$LOGIN@$NAME" true 2>&1)"; then
       echo " ready."
       echo "Connect: devbox ssh   (or tsh ssh $LOGIN@$NAME)"
       return 0
@@ -74,7 +91,9 @@ up() {
     sleep 10
   done
   echo
-  echo "$NAME hasn't joined Teleport after 15 minutes. Check its boot log:" >&2
+  echo "$NAME hasn't accepted a Teleport session after 15 minutes. Last error:" >&2
+  echo "  $err" >&2
+  echo "Check its boot log:" >&2
   echo "  gcloud compute instances get-serial-port-output $NAME --zone $ZONE --project $PROJECT" >&2
   exit 1
 }
@@ -105,6 +124,9 @@ snapshot() {
 
 cmd="${1:-status}"
 shift || true
+case "$cmd" in
+  up | down | status | ssh | snapshot) preflight "$cmd" ;;
+esac
 case "$cmd" in
   up) up ;;
   down) down ;;
