@@ -19,5 +19,19 @@ cat > /etc/teleport.yaml <<'TELEPORT_CONFIG'
 ${config}
 TELEPORT_CONFIG
 
+# Keep retrying instead of giving up after systemd's default five quick
+# failures. On a fresh build the service account's IAM grants can take a few
+# minutes to propagate, and until they do Firestore refuses Teleport.
+mkdir -p /etc/systemd/system/teleport.service.d
+cat > /etc/systemd/system/teleport.service.d/restart.conf <<'UNIT'
+[Unit]
+StartLimitIntervalSec=0
+
+[Service]
+Restart=always
+RestartSec=15
+UNIT
+systemctl daemon-reload
+
 systemctl enable teleport
 systemctl restart teleport
