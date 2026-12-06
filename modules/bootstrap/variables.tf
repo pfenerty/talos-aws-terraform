@@ -132,6 +132,46 @@ variable "karpenter" {
   }
 }
 
+variable "teleport" {
+  type = object({
+    enabled      = optional(bool, false)
+    proxy_addr   = optional(string, "")
+    cluster_name = optional(string, "")
+    token_name   = optional(string, "")
+  })
+  default     = {}
+  description = <<-EOT
+    Access to the Kubernetes API through a self-hosted Teleport cluster. Off
+    by default.
+
+    When enabled, this module publishes the teleport-agent-config secret for
+    the Teleport Kubernetes agent in the Flux bootstrap repository, and the
+    teleport_provision_token output: the join token to create on the
+    Teleport cluster with `tctl create`. The agent joins with the Kubernetes
+    OIDC join method, so it holds no join secret. It presents its own service
+    account token, and Teleport verifies that token against the OIDC
+    discovery documents this module already publishes for IRSA. That method
+    needs Teleport 18.1.5 or later on the auth service.
+
+    `proxy_addr` is the Teleport proxy's public `host:port`, for example
+    `teleport.example.com:443`. `cluster_name` is the Teleport cluster's
+    name, which is the audience the agent's token is minted for, and defaults
+    to the proxy's host. `token_name` defaults to `<project_name>-kube-agent`.
+
+    Requires Flux, because the agent is installed by it.
+  EOT
+
+  validation {
+    condition     = !var.teleport.enabled || can(regex("^[A-Za-z0-9.-]+:[0-9]+$", var.teleport.proxy_addr))
+    error_message = "teleport.proxy_addr must be the Teleport proxy's host:port, for example \"teleport.example.com:443\", when teleport is enabled."
+  }
+
+  validation {
+    condition     = !(var.teleport.enabled && !nonsensitive(var.flux.enabled))
+    error_message = "teleport is enabled but Flux is not. The Teleport agent is installed by Flux; enable Flux to use it."
+  }
+}
+
 # renovate: datasource=helm depName=cilium registryUrl=https://helm.cilium.io
 variable "cilium_bootstrap_version" {
   type        = string

@@ -277,6 +277,55 @@ resource "kubernetes_config_map_v1" "cluster_versions" {
   }
 }
 
+# Access through a self-hosted Teleport cluster. Teleport's Kubernetes agent
+# runs in the cluster, installed by the Flux bootstrap repository, and dials
+# out to the Teleport proxy. Users reach the API server through Teleport
+# with short-lived certificates instead of the admin kubeconfig.
+#
+# The agent joins with the Kubernetes OIDC join method. It presents a
+# service account token minted for the Teleport cluster's name, and the
+# auth service checks the signature against the discovery documents the
+# oidc module publishes for IRSA, which are public by design. So the agent
+# holds no join secret, and this needs no AWS role: no AWS API is involved
+# at all.
+locals {
+  teleport = {
+    # Namespace and service account the Flux bootstrap repository runs the
+    # agent as. The join token's allow rule names this pair, and nothing
+    # checks that the two repositories agree. A mismatch shows up as a
+    # rejected join in the agent's log.
+    service_account = "teleport-agent:teleport-kube-agent"
+
+    cluster_name = var.teleport.cluster_name != "" ? var.teleport.cluster_name : split(":", var.teleport.proxy_addr)[0]
+    # var.cluster is sensitive as a whole. Neither the project name nor the
+    # issuer URL is: the issuer's documents are fetched anonymously by AWS
+    # and Teleport alike. Unwrapped so the token output can leave the module.
+    token_name = var.teleport.token_name != "" ? var.teleport.token_name : "${nonsensitive(var.cluster.project_name)}-kube-agent"
+    issuer_url = nonsensitive(var.cluster.oidc_issuer_url)
+  }
+}
+
+# Values for the agent's HelmRelease, read through valuesFrom. A Secret like
+# the others here, though nothing in it is a credential: the token name only
+# selects a token, and the token admits only this cluster's service account.
+resource "kubernetes_secret_v1" "teleport_agent_config" {
+  count = var.teleport.enabled ? 1 : 0
+
+  depends_on = [flux_bootstrap_git.this]
+
+  metadata {
+    name      = "teleport-agent-config"
+    namespace = "flux-system"
+  }
+
+  data = {
+    proxy-addr            = var.teleport.proxy_addr
+    teleport-cluster-name = local.teleport.cluster_name
+    kube-cluster-name     = var.cluster.project_name
+    token-name            = local.teleport.token_name
+  }
+}
+
 # Values the Flux bootstrap repository's Cilium HelmRelease reads through
 # valuesFrom, in the same shape as karpenter-config. Flux owns Cilium's
 # day-2 configuration, so it needs the pod CIDR that the Talos machine

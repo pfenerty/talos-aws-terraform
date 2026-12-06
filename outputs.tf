@@ -54,3 +54,8 @@ output "flux_path" {
   value       = module.bootstrap.flux_path
   description = "Path inside the Flux bootstrap repository this cluster syncs from."
 }
+
+output "teleport_provision_token" {
+  value       = module.bootstrap.teleport_provision_token
+  description = "Teleport join token for this cluster's Kubernetes agent, as YAML for `tctl create -f`. Null unless teleport is enabled."
+}
