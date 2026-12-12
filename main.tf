@@ -61,6 +61,14 @@ module "workspace" {
   agent_identity      = module.agent_identity
   labels              = local.labels
 
+  # Your git on the box: commits signed with your Mac's GitHub key (GLaDOS),
+  # through the agent Rex forwards. Register it on GitHub as a signing key.
+  dev_git = {
+    name        = "Patrick Fenerty"
+    email       = "patrick@fenerty.me"
+    signing_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMhE52ErCLPzPxXB/HSo8NjwR92Mm/vu52KZE0b4yHD9"
+  }
+
   # The agents' GitHub App (its key is in agent-github-app-key).
   agent_github_app = {
     client_id     = "Iv23liNP45MkyEnQbdgI"

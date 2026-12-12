@@ -130,6 +130,16 @@ variable "agent_claude_auth" {
   }
 }
 
+variable "dev_git" {
+  type = object({
+    name        = string
+    email       = string
+    signing_key = string
+  })
+  default     = null
+  description = "dev's git identity: name, email, and the SSH public key commits and tags are signed with (an `ssh-ed25519 ...` line). The private key stays on your Mac; git on the box signs through the ssh-agent Rex or `ssh -A` forwards. null: leave dev's git config alone."
+}
+
 variable "agent_github_app" {
   type = object({
     client_id     = string

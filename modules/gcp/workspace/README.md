@@ -88,6 +88,47 @@ Sessions over Tailscale don't pass through Teleport, so they aren't in
 Teleport's session recordings. A connected Rex app alone doesn't keep the box
 up; a program running in one of its panes does.
 
+## From your Mac
+
+The Mac side, once:
+
+- **SSH through Teleport.** `~/.ssh/config` includes a `tsh config` block
+  (`Include teleport.config`) with a `Host devbox` entry: `User dev`,
+  `ForwardAgent yes`, and `tsh proxy ssh` as the proxy command. Plain `ssh
+  devbox`, Zed and Rex's `ssh://devbox` all go through it, and need a current
+  `tsh login --proxy=teleport.pfenerty.dev`.
+- **Rex.** `rex hosts add devbox ssh://devbox`; the tailnet address
+  (`https://devbox.<tailnet>.ts.net`) can sit on the same host. `rex -S devbox`
+  then runs commands there, e.g. `rex -S devbox run claude`.
+- **Zed.** Connect to server, `devbox`. Zed uses the same SSH config, and
+  keeps its server in `~dev/.zed_server`.
+- **Ports.** `rex -S devbox forward new -L 10350:localhost:10350` for Tilt's UI
+  (add `-L` per frontend port), or `ssh -L 10350:localhost:10350 devbox`.
+
+### Your GitHub key: push and signed commits
+
+`dev_git` sets dev's git identity and has it sign every commit and tag with
+your GitHub SSH key (`gpg.format = ssh`). The private key stays on the Mac;
+git on the box reaches it through a forwarded agent, and GitHub's host keys
+come from its API at boot. Without the key in the agent, `git commit` fails
+rather than making an unsigned commit.
+
+1. Load the key into the Mac's agent: `ssh-add ~/.ssh/id_ed25519`. To keep it
+   across logins, add `AddKeysToAgent yes` (and `UseKeychain yes` if the key
+   has a passphrase) under `Host *` in `~/.ssh/config`.
+2. Register the same public key on GitHub as a **signing** key, so GitHub
+   shows the commits as Verified:
+   `gh auth refresh -s admin:ssh_signing_key`, then
+   `gh ssh-key add ~/.ssh/id_ed25519.pub --type signing --title "GLaDOS signing"`.
+3. Forward the agent when you push or commit on the box:
+   - In Rex: `rex -S devbox forward ssh-agent` (runs until you stop it; every
+     terminal in the session uses it). Rex doesn't forward it otherwise.
+   - Over SSH: `devbox ssh -A`, or plain `ssh devbox` (`ForwardAgent yes`).
+
+The agent user gets none of this: the forwarded sockets sit in dev-only
+directories (`/run/user/2000` for Rex, `/tmp/teleport-*` for SSH, both 0700),
+so agent can't reach your key.
+
 ## Agents run as `agent`, not `dev`
 
 Coding agents get their own Linux user, so they can't read or use anything
