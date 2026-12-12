@@ -162,13 +162,17 @@ After changing the Teleport half, apply it with
 
 Teleport's GitHub integration needs GitHub Enterprise Cloud, so agents use a
 GitHub App of their own instead (`agent_github_app`). The app reaches only the
-repos it's installed on, and no long-lived GitHub credential is on the box:
+repos it's installed on. agent gets 1-hour tokens, never the app's key:
 
 - The app's private key is in Secret Manager (`agent-github-app-key`),
-  readable only as `devbox-agent@`.
-- `devbox-github-token [OWNER]` signs a short JWT with it and trades it for
-  an installation token for OWNER's installation. Tokens last an hour and
-  are cached for 50 minutes in `/run/user/2001`.
+  readable only as the VM's own service account (`devbox@`). On the VM that
+  means root: agent is firewalled off the metadata server.
+- Root's `devbox-github-mint OWNER` signs a 9-minute app JWT with the key
+  and trades it for an installation token for OWNER's installation. agent
+  may run that one command through sudo (`/etc/sudoers.d/80-devbox-agent-github`)
+  and nothing else.
+- agent's `devbox-github-token [OWNER]` calls it and caches each token for
+  50 minutes in `/run/user/2001`.
 - agent's git uses it through a credential helper, picking the installation
   by the repo's owner. `git@github.com:` remotes are rewritten to HTTPS.
 - agent's `gh` is a wrapper that does the same for the checkout's `origin`,
@@ -191,9 +195,9 @@ Set it up once:
 4. Set `agent_github_app = { client_id = "Iv23...", default_owner = "..." }`
    on `module.workspace`, apply, and `devbox down && devbox up`.
 
-Commits agents make carry whatever `user.name`/`user.email` agent's git
-has. Use `APP-SLUG[bot]` and `ID+APP-SLUG[bot]@users.noreply.github.com` to
-attribute them to the app.
+agent's commits are authored as the app's bot (`APP-SLUG[bot]`,
+`ID+APP-SLUG[bot]@users.noreply.github.com`), looked up at boot with
+`devbox-github-mint --identity`.
 
 ## Joining Teleport
 

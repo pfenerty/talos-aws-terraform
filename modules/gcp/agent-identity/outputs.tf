@@ -47,8 +47,3 @@ output "claude_oauth_token_secret" {
   description = "The secret holding a `claude setup-token` token for agents, or null if it isn't one of var.secrets."
   value       = try(google_secret_manager_secret.agent["agent-claude-oauth-token"].secret_id, null)
 }
-
-output "github_app_key_secret" {
-  description = "The secret holding the agents' GitHub App private key, or null if it isn't one of var.secrets."
-  value       = try(google_secret_manager_secret.agent["agent-github-app-key"].secret_id, null)
-}

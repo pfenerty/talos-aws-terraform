@@ -32,3 +32,8 @@ output "teleport_agent_resources" {
   description = "The agent's Teleport role, bot, workload identity and bot join token, as YAML. Apply with `tctl create -f`. Not secret."
   value       = local.teleport_agent_resources
 }
+
+output "github_app_key_secret" {
+  description = "The secret to put the agents' GitHub App private key in, or null without agent_github_app."
+  value       = try(google_secret_manager_secret.github_app_key[0].secret_id, null)
+}

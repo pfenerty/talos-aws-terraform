@@ -77,3 +77,9 @@ module "agent_identity" {
   project_id            = local.project_id
   teleport_cluster_name = module.teleport.cluster_name
 }
+
+# The GitHub App key moved from the agent's secrets to the VM's (root only).
+moved {
+  from = module.agent_identity.google_secret_manager_secret.agent["agent-github-app-key"]
+  to   = module.workspace.google_secret_manager_secret.github_app_key[0]
+}

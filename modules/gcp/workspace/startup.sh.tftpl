@@ -384,23 +384,71 @@ if [ -x /home/agent/.local/bin/claude ]; then
   '
 fi
 
-# GitHub for agent: a GitHub App (var.agent_github_app), never a stored token.
-# devbox-github-token signs a 9-minute JWT with the app's private key (read
-# from Secret Manager into a pipe, never a file) and trades it for an
-# installation token for the repo owner's installation. Tokens last an hour;
-# each is cached in agent's /run/user for 50 minutes. git asks through a
-# credential helper (by the repo's owner), and gh through a wrapper (by the
-# checkout's origin, else the default owner). dev keeps their own gh and
-# forwarded ssh-agent; none of this is on dev's PATH or in dev's git config.
+# GitHub for agent: a GitHub App (var.agent_github_app), never a stored token,
+# and agent never sees the app's private key. The key is readable only as the
+# VM's own service account, i.e. by root (agent is firewalled off the metadata
+# server). Root's devbox-github-mint OWNER signs a 9-minute app JWT with it
+# (the key goes from Secret Manager into a pipe, never a file) and trades it
+# for a 1-hour installation token for OWNER's installation. agent may run that
+# one command through sudo, and nothing else. devbox-github-token caches each
+# token for 50 minutes. git asks through a credential helper (by the repo's
+# owner), and gh through a wrapper (by the checkout's origin, else the default
+# owner). dev keeps their own gh and forwarded ssh-agent.
 %{ if github_app_client_id != "" ~}
 if ! command -v gh >/dev/null; then
   apt-get install -y gh || { apt-get update && apt-get install -y gh; }
 fi
 install -d -m 0755 /usr/local/lib/devbox-agent/bin
-cat > /usr/local/bin/devbox-github-token <<'TOKEN'
+rm -f /usr/local/bin/devbox-github-token
+cat > /usr/local/sbin/devbox-github-mint <<'MINT'
 #!/bin/bash
-# devbox-github-token [OWNER]: print a GitHub App installation token for
-# OWNER's installation (default: ${github_default_owner}). agent only.
+# devbox-github-mint OWNER: an installation token for OWNER's installation of
+#   the agents' GitHub App.
+# devbox-github-mint --identity: the app's bot "NAME EMAIL", for commits.
+# Root only (agent runs it through sudo). Uses the VM's own Google identity.
+set -euo pipefail
+umask 077
+export CLOUDSDK_CONFIG=/run/devbox-github/gcloud
+mkdir -p "$CLOUDSDK_CONFIG"
+arg=$${1:-}
+if [ "$arg" != --identity ] && ! [[ "$arg" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ]]; then
+  echo "usage: devbox-github-mint OWNER | --identity" >&2
+  exit 2
+fi
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+now=$(date +%s)
+head=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+body=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now - 60)) $((now + 540)) ${github_app_client_id} | b64url)
+sig=$(printf '%s.%s' "$head" "$body" |
+  openssl dgst -sha256 -sign <(/snap/bin/gcloud secrets versions access latest --quiet \
+    --secret=${github_app_key_secret} --project=${project_id}) | b64url)
+jwt="$head.$body.$sig"
+gh_api() {
+  curl -fsS -H "Authorization: Bearer $1" -H "Accept: application/vnd.github+json" \
+    -H "X-GitHub-Api-Version: 2022-11-28" "$${@:2}"
+}
+if [ "$arg" = --identity ]; then
+  slug=$(gh_api "$jwt" https://api.github.com/app | jq -er .slug)
+  id=$(curl -fsS "https://api.github.com/users/$slug%5Bbot%5D" | jq -er .id)
+  echo "$slug[bot] $id+$slug[bot]@users.noreply.github.com"
+  exit 0
+fi
+id=$(gh_api "$jwt" "https://api.github.com/users/$arg/installation" | jq -er .id) || {
+  echo "devbox-github-mint: the GitHub App isn't installed on $arg" >&2
+  exit 1
+}
+gh_api "$jwt" -X POST "https://api.github.com/app/installations/$id/access_tokens" | jq -er .token
+MINT
+chmod 0700 /usr/local/sbin/devbox-github-mint
+cat > /etc/sudoers.d/80-devbox-agent-github <<'SUDO'
+agent ALL=(root) NOPASSWD: /usr/local/sbin/devbox-github-mint
+SUDO
+chmod 0440 /etc/sudoers.d/80-devbox-agent-github
+visudo -cf /etc/sudoers.d/80-devbox-agent-github >/dev/null || rm -f /etc/sudoers.d/80-devbox-agent-github
+cat > /usr/local/lib/devbox-agent/bin/devbox-github-token <<'TOKEN'
+#!/bin/bash
+# devbox-github-token [OWNER]: a GitHub App installation token for OWNER's
+# installation (default: ${github_default_owner}), from root's devbox-github-mint.
 set -euo pipefail
 owner=$${1:-${github_default_owner}}
 cache=/run/user/$(id -u)/github-token-$owner
@@ -408,21 +456,7 @@ if [ -s "$cache" ] && [ -z "$(find "$cache" -mmin +50)" ]; then
   cat "$cache"
   exit 0
 fi
-b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
-now=$(date +%s)
-head=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
-body=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now - 60)) $((now + 540)) ${github_app_client_id} | b64url)
-sig=$(printf '%s.%s' "$head" "$body" |
-  openssl dgst -sha256 -sign <(/usr/local/bin/devbox-agent-secret ${github_app_key_secret}) | b64url)
-gh_api() {
-  curl -fsS -H "Authorization: Bearer $1" -H "Accept: application/vnd.github+json" \
-    -H "X-GitHub-Api-Version: 2022-11-28" "$${@:2}"
-}
-id=$(gh_api "$head.$body.$sig" "https://api.github.com/users/$owner/installation" | jq -er .id) || {
-  echo "devbox-github-token: the GitHub App isn't installed on $owner" >&2
-  exit 1
-}
-token=$(gh_api "$head.$body.$sig" -X POST "https://api.github.com/app/installations/$id/access_tokens" | jq -er .token)
+token=$(sudo -n /usr/local/sbin/devbox-github-mint "$owner")
 (umask 077; printf '%s\n' "$token" > "$cache.new" && mv "$cache.new" "$cache")
 printf '%s\n' "$token"
 TOKEN
@@ -435,18 +469,18 @@ while IFS='=' read -r k v && [ -n "$k" ]; do
   case $k in host) host=$v ;; path) path=$v ;; esac
 done
 [ "$host" = github.com ] || exit 0
-token=$(/usr/local/bin/devbox-github-token "$${path%%/*}") || exit 0
+token=$(/usr/local/lib/devbox-agent/bin/devbox-github-token "$${path%%/*}") || exit 0
 printf 'username=x-access-token\npassword=%s\n' "$token"
 HELPER
 cat > /usr/local/lib/devbox-agent/bin/gh <<'GH'
 #!/bin/bash
 # gh with a token for this checkout's GitHub owner (else the default owner).
 owner=$(git remote get-url origin 2>/dev/null | sed -nE 's#^.*github\.com[:/]([^/]+)/.*$#\1#p')
-GH_TOKEN=$(/usr/local/bin/devbox-github-token $owner) || exit 1
+GH_TOKEN=$(/usr/local/lib/devbox-agent/bin/devbox-github-token $owner) || exit 1
 export GH_TOKEN
 exec /usr/bin/gh "$@"
 GH
-chmod 0755 /usr/local/bin/devbox-github-token /usr/local/lib/devbox-agent/bin/*
+chmod 0755 /usr/local/lib/devbox-agent/bin/*
 cat > /etc/profile.d/devbox-agent-github.sh <<'PROFILE'
 if [ "$(id -u)" = 2001 ]; then
   case ":$PATH:" in *:/usr/local/lib/devbox-agent/bin:*) ;; *) PATH="/usr/local/lib/devbox-agent/bin:$PATH" ;; esac
@@ -464,8 +498,16 @@ runuser -u agent -- bash -c '
   git config --global --add url.https://github.com/.insteadOf git@github.com:
   git config --global --add url.https://github.com/.insteadOf ssh://git@github.com/
 '
+# agent's commits are the app's bot's: NAME[bot] and its noreply address.
+if ident=$(/usr/local/sbin/devbox-github-mint --identity 2>/dev/null); then
+  runuser -u agent -- git config --global user.name "$${ident% *}"
+  runuser -u agent -- git config --global user.email "$${ident##* }"
+else
+  echo "devbox: couldn't look up the GitHub App's bot; agent's git has no author" >&2
+fi
 %{ else ~}
-rm -rf /usr/local/bin/devbox-github-token /usr/local/lib/devbox-agent/bin /etc/profile.d/devbox-agent-github.sh
+rm -rf /usr/local/bin/devbox-github-token /usr/local/sbin/devbox-github-mint \
+  /etc/sudoers.d/80-devbox-agent-github /usr/local/lib/devbox-agent/bin /etc/profile.d/devbox-agent-github.sh
 %{ endif ~}
 
 # Login shells find ~/.local/bin (Ubuntu's ~/.profile adds it only if it
