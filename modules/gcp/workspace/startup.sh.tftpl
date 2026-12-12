@@ -282,6 +282,36 @@ if ! command -v flox >/dev/null; then
   apt-get install -y /tmp/flox.deb
 fi
 
+# --- dev's git: identity, SSH signing, GitHub's host keys -------------------
+# GitHub's SSH host keys, from its API over HTTPS rather than trusted on first
+# use, for everyone on the box.
+if keys=$(curl -fsS https://api.github.com/meta | jq -er '.ssh_keys[] | "github.com " + .'); then
+  printf '%s\n' "$keys" > /etc/ssh/ssh_known_hosts.new &&
+    mv /etc/ssh/ssh_known_hosts.new /etc/ssh/ssh_known_hosts
+fi
+%{ if dev_git != null ~}
+# dev signs commits and tags with the SSH key from your Mac, through the
+# forwarded agent (a Rex pane, or ssh -A); the private key never lands here.
+# Without the key in the agent, a commit fails rather than going unsigned.
+# ~/.gitconfig.local is the box's to write (the dotfiles' ~/.gitconfig
+# includes it); a ~/.gitconfig is created only if there isn't one.
+runuser -u dev -- bash -c '
+  set -e
+  mkdir -p ~/.config/git
+  echo "${dev_git.email} ${dev_git.signing_key}" > ~/.config/git/allowed_signers
+  f=~/.gitconfig.local
+  rm -f "$f"
+  git config --file "$f" user.name "${dev_git.name}"
+  git config --file "$f" user.email "${dev_git.email}"
+  git config --file "$f" user.signingkey "key::${dev_git.signing_key}"
+  git config --file "$f" gpg.format ssh
+  git config --file "$f" gpg.ssh.allowedSignersFile ~/.config/git/allowed_signers
+  git config --file "$f" commit.gpgsign true
+  git config --file "$f" tag.gpgsign true
+  [ -e ~/.gitconfig ] || git config --file ~/.gitconfig include.path ~/.gitconfig.local
+'
+%{ endif ~}
+
 # --- dev's own tools: Claude Code and Rex -----------------------------------
 # Installed as dev into ~/.local, which is on the data disk. So they install
 # once per data disk, and later boots skip them. Both keep themselves current

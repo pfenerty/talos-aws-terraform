@@ -122,6 +122,7 @@ resource "google_compute_instance_template" "this" {
       claude_auth                 = var.agent_claude_auth
       anthropic_api_key_secret    = coalesce(var.agent_identity.anthropic_api_key_secret, "-")
       claude_oauth_token_secret   = coalesce(var.agent_identity.claude_oauth_token_secret, "-")
+      dev_git                     = var.dev_git
       github_app_client_id        = try(var.agent_github_app.client_id, "")
       github_default_owner        = try(var.agent_github_app.default_owner, "")
       github_app_key_secret       = try(google_secret_manager_secret.github_app_key[0].secret_id, "-")
