@@ -116,6 +116,8 @@ variable "agent_identity" {
     # subscription. agent_claude_auth picks the one in use.
     anthropic_api_key_secret  = optional(string)
     claude_oauth_token_secret = optional(string)
+    # The Secret Manager secret with the GitHub App's private key.
+    github_app_key_secret = optional(string)
   })
   description = "The coding agents' identity, from modules/gcp/agent-identity: tbot on the VM gets the agent user JWTs for this SPIFFE path and audience, and its Google credential configuration reads them."
 }
@@ -128,4 +130,13 @@ variable "agent_claude_auth" {
     condition     = contains(["subscription", "api_key"], var.agent_claude_auth)
     error_message = "agent_claude_auth must be subscription or api_key."
   }
+}
+
+variable "agent_github_app" {
+  type = object({
+    client_id     = string
+    default_owner = string
+  })
+  default     = null
+  description = "The GitHub App the agent user pushes and opens PRs with: its client ID (Iv23...), and the account whose installation gh uses outside a GitHub checkout. Its private key lives in agent_identity.github_app_key_secret. git and gh get 1-hour installation tokens for the repo's owner, so the app reaches only the repos it's installed on. null: no GitHub access for agents."
 }

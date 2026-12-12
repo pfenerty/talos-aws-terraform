@@ -41,6 +41,7 @@ variable "secrets" {
   default = {
     agent-anthropic-api-key  = "Claude API key from the Anthropic Console's agents workspace, for Claude Code as the agent user"
     agent-claude-oauth-token = "Claude Code token for the user's subscription (claude setup-token), for Claude Code as the agent user"
+    agent-github-app-key     = "Private key (PEM) of the GitHub App agents push with; the devbox trades it for 1-hour installation tokens"
   }
   description = "Secrets the agent may read, by ID, with what each holds. Only the containers are created; add each value with gcloud."
 }
