@@ -122,6 +122,9 @@ resource "google_compute_instance_template" "this" {
       claude_auth                 = var.agent_claude_auth
       anthropic_api_key_secret    = coalesce(var.agent_identity.anthropic_api_key_secret, "-")
       claude_oauth_token_secret   = coalesce(var.agent_identity.claude_oauth_token_secret, "-")
+      github_app_client_id        = try(var.agent_github_app.client_id, "")
+      github_default_owner        = try(var.agent_github_app.default_owner, "")
+      github_app_key_secret       = coalesce(var.agent_identity.github_app_key_secret, "-")
       tbot_config = templatefile("${path.module}/tbot.yaml.tftpl", {
         proxy_addr        = var.teleport_proxy_addr
         token_name        = local.agent_token_name
@@ -136,5 +139,10 @@ resource "google_compute_instance_template" "this" {
   # uses it. A running VM is never touched.
   lifecycle {
     create_before_destroy = true
+
+    precondition {
+      condition     = var.agent_github_app == null || var.agent_identity.github_app_key_secret != null
+      error_message = "agent_github_app needs agent_identity.github_app_key_secret (agent-github-app-key in agent-identity's secrets)."
+    }
   }
 }

@@ -158,6 +158,43 @@ on a new VM). A new API key reaches Claude Code within 5 minutes.
 After changing the Teleport half, apply it with
 `tofu output -raw workspace_teleport_agent_resources | tctl create -f`.
 
+### GitHub for agent
+
+Teleport's GitHub integration needs GitHub Enterprise Cloud, so agents use a
+GitHub App of their own instead (`agent_github_app`). The app reaches only the
+repos it's installed on, and no long-lived GitHub credential is on the box:
+
+- The app's private key is in Secret Manager (`agent-github-app-key`),
+  readable only as `devbox-agent@`.
+- `devbox-github-token [OWNER]` signs a short JWT with it and trades it for
+  an installation token for OWNER's installation. Tokens last an hour and
+  are cached for 50 minutes in `/run/user/2001`.
+- agent's git uses it through a credential helper, picking the installation
+  by the repo's owner. `git@github.com:` remotes are rewritten to HTTPS.
+- agent's `gh` is a wrapper that does the same for the checkout's `origin`,
+  or `default_owner` outside one. Commands that name another owner's repo
+  (`gh -R other/repo`) get the wrong installation's token.
+
+dev's own `gh` and forwarded ssh-agent are unaffected.
+
+Set it up once:
+
+1. Create a GitHub App under your account (Settings, Developer settings,
+   GitHub Apps). No webhook. Repository permissions: Contents read and
+   write, Pull requests read and write, Metadata read. Add Workflows read
+   and write if agents may change `.github/workflows`.
+2. Install it on the repos agents may touch, under each owner (your account,
+   `tektonic-ci`).
+3. Generate a private key and store it:
+   `gcloud secrets versions add agent-github-app-key --project pfenerty-cloudlab --data-file=PATH.pem`,
+   then delete the downloaded file.
+4. Set `agent_github_app = { client_id = "Iv23...", default_owner = "..." }`
+   on `module.workspace`, apply, and `devbox down && devbox up`.
+
+Commits agents make carry whatever `user.name`/`user.email` agent's git
+has. Use `APP-SLUG[bot]` and `ID+APP-SLUG[bot]@users.noreply.github.com` to
+attribute them to the app.
+
 ## Joining Teleport
 
 The node uses the GCP join method. It presents its Google-signed identity

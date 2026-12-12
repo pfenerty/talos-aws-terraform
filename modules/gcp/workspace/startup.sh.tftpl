@@ -384,6 +384,90 @@ if [ -x /home/agent/.local/bin/claude ]; then
   '
 fi
 
+# GitHub for agent: a GitHub App (var.agent_github_app), never a stored token.
+# devbox-github-token signs a 9-minute JWT with the app's private key (read
+# from Secret Manager into a pipe, never a file) and trades it for an
+# installation token for the repo owner's installation. Tokens last an hour;
+# each is cached in agent's /run/user for 50 minutes. git asks through a
+# credential helper (by the repo's owner), and gh through a wrapper (by the
+# checkout's origin, else the default owner). dev keeps their own gh and
+# forwarded ssh-agent; none of this is on dev's PATH or in dev's git config.
+%{ if github_app_client_id != "" ~}
+if ! command -v gh >/dev/null; then
+  apt-get install -y gh || { apt-get update && apt-get install -y gh; }
+fi
+install -d -m 0755 /usr/local/lib/devbox-agent/bin
+cat > /usr/local/bin/devbox-github-token <<'TOKEN'
+#!/bin/bash
+# devbox-github-token [OWNER]: print a GitHub App installation token for
+# OWNER's installation (default: ${github_default_owner}). agent only.
+set -euo pipefail
+owner=$${1:-${github_default_owner}}
+cache=/run/user/$(id -u)/github-token-$owner
+if [ -s "$cache" ] && [ -z "$(find "$cache" -mmin +50)" ]; then
+  cat "$cache"
+  exit 0
+fi
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+now=$(date +%s)
+head=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+body=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now - 60)) $((now + 540)) ${github_app_client_id} | b64url)
+sig=$(printf '%s.%s' "$head" "$body" |
+  openssl dgst -sha256 -sign <(/usr/local/bin/devbox-agent-secret ${github_app_key_secret}) | b64url)
+gh_api() {
+  curl -fsS -H "Authorization: Bearer $1" -H "Accept: application/vnd.github+json" \
+    -H "X-GitHub-Api-Version: 2022-11-28" "$${@:2}"
+}
+id=$(gh_api "$head.$body.$sig" "https://api.github.com/users/$owner/installation" | jq -er .id) || {
+  echo "devbox-github-token: the GitHub App isn't installed on $owner" >&2
+  exit 1
+}
+token=$(gh_api "$head.$body.$sig" -X POST "https://api.github.com/app/installations/$id/access_tokens" | jq -er .token)
+(umask 077; printf '%s\n' "$token" > "$cache.new" && mv "$cache.new" "$cache")
+printf '%s\n' "$token"
+TOKEN
+cat > /usr/local/lib/devbox-agent/bin/git-credential-devbox-github <<'HELPER'
+#!/bin/bash
+# git credential helper: an installation token for github.com/OWNER/...
+[ "$${1:-}" = get ] || exit 0
+host="" path=""
+while IFS='=' read -r k v && [ -n "$k" ]; do
+  case $k in host) host=$v ;; path) path=$v ;; esac
+done
+[ "$host" = github.com ] || exit 0
+token=$(/usr/local/bin/devbox-github-token "$${path%%/*}") || exit 0
+printf 'username=x-access-token\npassword=%s\n' "$token"
+HELPER
+cat > /usr/local/lib/devbox-agent/bin/gh <<'GH'
+#!/bin/bash
+# gh with a token for this checkout's GitHub owner (else the default owner).
+owner=$(git remote get-url origin 2>/dev/null | sed -nE 's#^.*github\.com[:/]([^/]+)/.*$#\1#p')
+GH_TOKEN=$(/usr/local/bin/devbox-github-token $owner) || exit 1
+export GH_TOKEN
+exec /usr/bin/gh "$@"
+GH
+chmod 0755 /usr/local/bin/devbox-github-token /usr/local/lib/devbox-agent/bin/*
+cat > /etc/profile.d/devbox-agent-github.sh <<'PROFILE'
+if [ "$(id -u)" = 2001 ]; then
+  case ":$PATH:" in *:/usr/local/lib/devbox-agent/bin:*) ;; *) PATH="/usr/local/lib/devbox-agent/bin:$PATH" ;; esac
+fi
+PROFILE
+# agent's git: HTTPS through the helper, ssh remotes rewritten to HTTPS.
+runuser -u agent -- bash -c '
+  set -e
+  git config --global --unset-all credential.https://github.com.helper || true
+  git config --global --add credential.https://github.com.helper ""
+  git config --global --add credential.https://github.com.helper \
+    /usr/local/lib/devbox-agent/bin/git-credential-devbox-github
+  git config --global credential.https://github.com.useHttpPath true
+  git config --global --unset-all url.https://github.com/.insteadOf || true
+  git config --global --add url.https://github.com/.insteadOf git@github.com:
+  git config --global --add url.https://github.com/.insteadOf ssh://git@github.com/
+'
+%{ else ~}
+rm -rf /usr/local/bin/devbox-github-token /usr/local/lib/devbox-agent/bin /etc/profile.d/devbox-agent-github.sh
+%{ endif ~}
+
 # Login shells find ~/.local/bin (Ubuntu's ~/.profile adds it only if it
 # existed at login), and tsh sessions get it too. A shell from sudo -i (as in
 # devbox-agent) has no XDG_RUNTIME_DIR, which systemctl --user needs.
