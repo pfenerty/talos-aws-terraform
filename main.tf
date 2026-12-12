@@ -60,6 +60,12 @@ module "workspace" {
   teleport_proxy_addr = module.teleport.proxy_addr
   agent_identity      = module.agent_identity
   labels              = local.labels
+
+  # The agents' GitHub App (its key is in agent-github-app-key).
+  agent_github_app = {
+    client_id     = "Iv23liNP45MkyEnQbdgI"
+    default_owner = "pfenerty"
+  }
 }
 
 # The coding agents' own Google Cloud identity, with no key: Teleport vouches
