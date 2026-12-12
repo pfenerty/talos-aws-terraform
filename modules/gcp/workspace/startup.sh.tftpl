@@ -131,8 +131,9 @@ RestartSec=15
 UNIT
 
 # --- Idle shutdown ----------------------------------------------------------
-# Every 5 minutes. Busy means any of: a Teleport session, a Rex app attached, claude
-# processes that used CPU since the last check, 5-minute load above 0.3, or
+# Every 5 minutes. Busy means any of: a Teleport session, a non-shell program in
+# the foreground of a terminal, claude processes that used CPU since the last
+# check, 5-minute load above 0.3, or
 # ~dev/.devbox-keepalive touched in the last 4 hours. After ${idle_minutes}
 # idle minutes in a row, power off; the next `devbox up` makes a fresh VM.
 # A hard cap of ${max_uptime_hours} hours catches a forgotten keepalive.
@@ -155,12 +156,15 @@ pgrep -f '/bin/teleport exec$' >/dev/null && busy="teleport session"
 if awk '{ exit !($2 > 0.3) }' /proc/loadavg; then busy="load"; fi
 if [ -n "$(find /home/dev/.devbox-keepalive -mmin -240 2>/dev/null)" ]; then busy="keepalive"; fi
 
-# A Rex app (Mac or iPhone, over Teleport or Tailscale) attached to dev's
-# server. The rex command itself shows up as a "cli" client; skip it.
-if [ -x /home/dev/.local/bin/rex ]; then
-  apps=$(runuser -u dev -- env XDG_RUNTIME_DIR=/run/user/2000 /home/dev/.local/bin/rex client ls --json 2>/dev/null |
-    jq '[.clients[] | select(.info.kind != "cli")] | length' 2>/dev/null)
-  [ "$apps" -gt 0 ] 2>/dev/null && busy="rex app"
+# A program in the foreground of any terminal (Rex pane, Teleport or SSH): a
+# process leading its pts's foreground group that isn't a shell at its prompt.
+# An attached Rex app alone doesn't count: the Mac's app reconnects at boot and
+# stays attached, which kept the box up until the hard cap. sudo/su/runuser are
+# skipped because the command they run gets a pts of its own.
+if ps -e -o pgid=,tpgid=,tty=,comm= | awk '
+    $3 ~ /^pts\// && $1 == $2 && $4 !~ /^(-?(ba|z|da|fi|k)?sh|nu|sudo|su|runuser|login)$/ { f = 1 }
+    END { exit !f }'; then
+  busy="foreground program"
 fi
 
 # Cumulative CPU seconds of every claude process, compared with last time.
@@ -170,6 +174,7 @@ echo "$cpu" > "$cpu_file"
 [ "$cpu" -gt $((last + 2)) ] && busy="claude"
 
 if [ -n "$busy" ]; then
+  logger -t devbox-idle "busy: $busy"
   echo 0 > "$count_file"
   exit 0
 fi

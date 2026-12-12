@@ -85,8 +85,8 @@ documented way to reclaim it. So you sign in once per data disk:
 `scripts/devbox tailnet` shows the link.
 
 Sessions over Tailscale don't pass through Teleport, so they aren't in
-Teleport's session recordings. A connected Rex app counts as activity for the
-idle power-off.
+Teleport's session recordings. A connected Rex app alone doesn't keep the box
+up; a program running in one of its panes does.
 
 ## Agents run as `agent`, not `dev`
 
@@ -173,11 +173,13 @@ needs the `dev` login (`tctl users update <you> --set-logins=<you>,dev`).
 
 ## Idle detection
 
-Busy means any of: a Teleport session (a `teleport exec` process), a Rex app
-attached to dev's server (`rex client ls`, ignoring `cli` clients), a `claude`
+Busy means any of: a Teleport session (a `teleport exec` process), a program
+other than a shell in the foreground of any terminal (a Rex pane, Teleport or
+SSH; a shell at its prompt doesn't count, nor does a Rex app that's merely
+attached), a `claude`
 process that used CPU since the last 5-minute check, a 5-minute load average
 above 0.3, or a fresh keepalive file. `who` isn't used: Teleport doesn't record
-sessions in utmp. Logs: `journalctl -t devbox-idle`.
+sessions in utmp. Logs: `journalctl -t devbox-idle` (each check logs why it was busy, or its idle count).
 
 ## Cost (approximate)
 
